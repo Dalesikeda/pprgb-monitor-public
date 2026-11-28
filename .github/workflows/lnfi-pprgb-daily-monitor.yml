@@ -1,0 +1,127 @@
+name: Lnfi PPRGB daily monitor (read-only)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 23:00 UTC = 08:00 the following day in Asia/Tokyo
+    - cron: "0 23 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lnfi-pprgb-daily-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch and analyze public PPRGB market data
+        env:
+          API_BASE: https://market-api.lnfi.network
+        run: |
+          node <<'NODE'
+          const base = process.env.API_BASE;
+          const HOLDINGS = 775;
+          const MAX_PAGES = 20;
+          const PAGE_SIZE = 50;
+
+          async function post(path, body) {
+            const response = await fetch(base + path, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(20000)
+            });
+            const raw = await response.text();
+            let json;
+            try { json = JSON.parse(raw); }
+            catch { throw new Error(`${path}: response was not JSON (HTTP ${response.status})`); }
+            if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+            if (json?.code !== 0) {
+              throw new Error(`${path}: API code=${json?.code}; msg=${json?.msg || json?.data || "unknown"}`);
+            }
+            return json.data;
+          }
+
+          function money(n) {
+            return Number.isFinite(n) ? Math.round(n).toLocaleString("en-US") : "N/A";
+          }
+          function fmt(n, digits = 2) {
+            return Number.isFinite(n) ? Number(n.toFixed(digits)).toString() : "N/A";
+          }
+
+          async function getAllOrders(type) {
+            const first = await post("/market/api/orderListing", {
+              page: 1, count: PAGE_SIZE, token: "PPRGB", type
+            });
+            const total = Number(first?.sumCount ?? 0);
+            const firstRows = Array.isArray(first?.orderPOS) ? first.orderPOS : [];
+            const rows = [...firstRows];
+            const pagesNeeded = Math.ceil(total / PAGE_SIZE);
+
+            if (!Number.isFinite(total) || total < 0) {
+              throw new Error(`${type}: invalid sumCount`);
+            }
+            if (pagesNeeded > MAX_PAGES) {
+              throw new Error(`${type}: ${total} orders exceeds safe pagination cap (${MAX_PAGES * PAGE_SIZE}); refusing partial-depth estimate`);
+            }
+
+            for (let page = 2; page <= pagesNeeded; page++) {
+              const next = await post("/market/api/orderListing", {
+                page, count: PAGE_SIZE, token: "PPRGB", type
+              });
+              const pageRows = Array.isArray(next?.orderPOS) ? next.orderPOS : [];
+              rows.push(...pageRows);
+              if (pageRows.length === 0) break;
+            }
+            return { total, rows, pagesFetched: Math.min(pagesNeeded, MAX_PAGES) };
+          }
+
+          function normalize(rows, expectedType) {
+            return rows.map(row => ({
+              type: String(row?.type || expectedType || "").toUpperCase(),
+              price: Number(row?.price),
+              volume: Number(row?.volume),
+              dealVolume: Number(row?.deal_volume ?? 0),
+              status: String(row?.status || "UNKNOWN").toUpperCase(),
+              createdAt: row?.create_time || null,
+              modifiedAt: row?.modify_time || null,
+              id: row?.id ?? null
+            })).filter(x =>
+              x.type === expectedType &&
+              Number.isFinite(x.price) && x.price > 0 &&
+              Number.isFinite(x.volume) && x.volume >= 0
+            );
+          }
+
+          function depth(orders, type) {
+            // Only INIT is a confirmed active status from the verified test response.
+            // Other statuses are not silently treated as executable liquidity.
+            const active = orders.filter(x => x.status === "INIT");
+            const otherStatuses = {};
+            for (const x of orders.filter(x => x.status !== "INIT")) {
+              otherStatuses[x.status] = (otherStatuses[x.status] || 0) + 1;
+            }
+            const levels = new Map();
+            for (const x of active) {
+              const remaining = Math.max(0, x.volume - x.dealVolume);
+              if (remaining <= 0) continue;
+              levels.set(x.price, (levels.get(x.price) || 0) + remaining);
+            }
+            const sorted = [...levels.entries()]
+              .map(([price, quantity]) => ({ price, quantity }))
+              .sort((a, b) => type === "BUY" ? b.price - a.price : a.price - b.price);
+            return {
+              activeOrderCount: active.length,
+              otherStatuses,
+              levels: sorted,
+              totalRemainingTokens: sorted.reduce((s, x) => s + x.quantity, 0)
+            };
+          }
+
+          function simulateSell(buyLevels, quantity, feeRate) {
+            let remaining = quantity;
+        

@@ -1,0 +1,126 @@
+name: Lnfi PPRGB trade-data diagnostics (read-only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Probe public asset events and Kline endpoints
+        shell: bash
+        env:
+          API_BASE: https://market-api.lnfi.network
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require("node:fs");
+
+          const base = process.env.API_BASE;
+          const TOKEN_TICKER = "PPRGB";
+          const TOKEN_ID = "rgb:vV9WSkxd-T6AaiFh-BmsNZ_L-0w0GFG3-PAkPCxa-XcwJcPU";
+
+          function dateTime(d) {
+            const pad = (n) => String(n).padStart(2, "0");
+            return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+          }
+
+          async function post(path, body) {
+            const response = await fetch(base + path, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(20000)
+            });
+            const raw = await response.text();
+            let parsed;
+            try { parsed = JSON.parse(raw); }
+            catch {
+              return {
+                httpStatus: response.status,
+                isHttpOk: response.ok,
+                isJson: false,
+                rawText: raw.slice(0, 5000)
+              };
+            }
+            return {
+              httpStatus: response.status,
+              isHttpOk: response.ok,
+              isJson: true,
+              apiCode: parsed?.code ?? null,
+              apiMessage: parsed?.msg ?? parsed?.message ?? null,
+              response: parsed
+            };
+          }
+
+          async function main() {
+            const now = new Date();
+            const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+            const startDataTime = dateTime(start);
+            const endDataTime = dateTime(now);
+
+            const probes = [];
+
+            // The official SDK documents tokenEvents(type, token, eventId, address, page, count).
+            // Test the ticker and the exact RGB asset ID; do not treat transfers as trades by themselves.
+            for (const token of [TOKEN_TICKER, TOKEN_ID]) {
+              for (const type of ["transfer", "approve"]) {
+                const label = `tokenEvents_${type}_${token === TOKEN_TICKER ? "ticker" : "full_rgb_id"}`;
+                try {
+                  probes.push({
+                    label,
+                    endpoint: "/assets/api/tokenEvents",
+                    request: { type, token, eventId: "", address: "", page: 1, count: 100 },
+                    result: await post("/assets/api/tokenEvents", {
+                      type, token, eventId: "", address: "", page: 1, count: 100
+                    })
+                  });
+                } catch (e) {
+                  probes.push({ label, endpoint: "/assets/api/tokenEvents", error: String(e) });
+                }
+              }
+            }
+
+            // The official SDK documents tokenAddress for Kline; try the exact RGB ID only.
+            try {
+              const request = { tokenAddress: TOKEN_ID, startDataTime, endDataTime };
+              probes.push({
+                label: "kline_exact_rgb_asset_id_last_7_days",
+                endpoint: "/market/api/kline",
+                request,
+                result: await post("/market/api/kline", request)
+              });
+            } catch (e) {
+              probes.push({ label: "kline_exact_rgb_asset_id_last_7_days", error: String(e) });
+            }
+
+            const output = {
+              generatedAt: now.toISOString(),
+              timezoneNote: "Kline request timestamps are UTC formatted as YYYY-MM-DD HH:mm:ss.",
+              asset: { ticker: TOKEN_TICKER, exactRgbAssetId: TOKEN_ID },
+              probes
+            };
+
+            fs.writeFileSync("pprgb-trade-diagnostics.json", JSON.stringify(output, null, 2));
+
+            console.log("PPRGB diagnostics completed.");
+            for (const p of probes) {
+              const r = p.result || {};
+              const data = r.response?.data ?? r.response ?? null;
+              const keys = data && typeof data === "object" && !Array.isArray(data) ? Object.keys(data) : [];
+              const rows = Array.isArray(data) ? data :
+                (Array.isArray(data?.list) ? data.list :
+                (Array.isArray(data?.rows) ? data.rows :
+                (Array.isArray(data?.records) ? data.records :
+                (Array.isArray(data?.data) ? data.data : null))));
+              console.log(JSON.stringify({
+                label: p.label,
+                endpoint: p.endpoint,
+                httpStatus: r.httpStatus ?? null,
+                isHttpOk: r.isHttpOk ?? null,
+                isJson: r.isJson ?? null,
+                apiCode: r.apiC

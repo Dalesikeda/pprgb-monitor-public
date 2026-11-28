@@ -1,0 +1,82 @@
+name: Lnfi read-only API test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe public Lnfi market endpoints (read-only)
+        env:
+          API_BASE: https://market-api.lnfi.network
+        run: |
+          node <<'NODE'
+          const base = process.env.API_BASE;
+
+          async function post(path, body = {}) {
+            try {
+              const response = await fetch(base + path, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(15000)
+              });
+              const raw = await response.text();
+              let data = null;
+              try { data = JSON.parse(raw); } catch {}
+              console.log(JSON.stringify({
+                endpoint: path,
+                http_status: response.status,
+                content_type: response.headers.get("content-type"),
+                response_is_json: data !== null,
+                top_level_keys: data && typeof data === "object" ? Object.keys(data).slice(0, 20) : [],
+                response_preview: data === null ? raw.slice(0, 240) : undefined
+              }));
+              return { ok: response.ok, data };
+            } catch (error) {
+              console.log(JSON.stringify({ endpoint: path, error: String(error).slice(0, 240) }));
+              return { ok: false, data: null };
+            }
+          }
+
+          (async () => {
+            console.log("READ_ONLY_PROBE_BEGIN");
+            const result = await post("/market/api/getTokenList", {});
+            const data = result.data;
+            let items = [];
+            if (Array.isArray(data)) items = data;
+            else if (data && Array.isArray(data.data)) items = data.data;
+            else if (data && data.data && Array.isArray(data.data.list)) items = data.data.list;
+            else if (data && Array.isArray(data.list)) items = data.list;
+
+            const matches = items.filter(item => JSON.stringify(item).toLowerCase().includes("pprgb"));
+            console.log(JSON.stringify({
+              token_items_seen: items.length,
+              pprgb_matches: matches.slice(0, 5).map(item => ({
+                name: item.name ?? item.tokenName ?? item.symbol ?? null,
+                token: item.token ?? item.tokenAddress ?? item.address ?? null,
+                type: item.type ?? item.assetType ?? null
+              }))
+            }));
+
+            if (matches.length) {
+              const item = matches[0];
+              const token = item.token ?? item.tokenAddress ?? item.address;
+              if (token) {
+                await post("/market/api/orderListing", { page: 1, count: 50, token, type: "buy" });
+                await post("/market/api/orderListing", { page: 1, count: 50, token, type: "sell" });
+                await post("/market/api/orderHistoryV1", { page: 1, count: 30, token, type: "all", status: "all" });
+              } else {
+                console.log("PPRGB_MATCH_HAS_NO_RECOGNIZED_TOKEN_FIELD");
+              }
+            } else {
+              console.log("PPRGB_NOT_FOUND_IN_RETURNED_TOKEN_LIST");
+            }
+            console.log("READ_ONLY_PROBE_END");
+          })();
+          NODE

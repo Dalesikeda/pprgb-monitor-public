@@ -1,0 +1,114 @@
+name: Lnfi PPRGB corrected query test (read-only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Query PPRGB using official SDK parameter conventions
+        env:
+          API_BASE: https://market-api.lnfi.network
+        run: |
+          node <<'NODE'
+          const base = process.env.API_BASE;
+
+          function redact(value, depth = 0) {
+            if (depth > 8) return "[nested]";
+            if (Array.isArray(value)) return value.slice(0, 30).map(v => redact(v, depth + 1));
+            if (!value || typeof value !== "object") return value;
+            const out = {};
+            for (const [key, val] of Object.entries(value)) {
+              if (/(address|pubkey|npub|owner|maker|seller|buyer|signature|secret|private.?key)/i.test(key)) {
+                out[key] = "[redacted]";
+              } else {
+                out[key] = redact(val, depth + 1);
+              }
+            }
+            return out;
+          }
+
+          async function post(path, body) {
+            const response = await fetch(base + path, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(15000)
+            });
+            const raw = await response.text();
+            let data = null;
+            try { data = JSON.parse(raw); } catch {}
+            console.log(`\n===== ${path} | HTTP ${response.status} | BODY ${JSON.stringify(body)} =====`);
+            const output = data === null ? raw.slice(0, 1000) : JSON.stringify(redact(data), null, 2);
+            console.log(output.length > 10000 ? output.slice(0, 10000) + "\n...[truncated]" : output);
+            if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
+            if (data && typeof data.code !== "undefined" && data.code !== 0) {
+              console.log(`API_NONZERO_CODE=${data.code}`);
+            }
+            return data;
+          }
+
+          (async () => {
+            console.log("READ_ONLY_CORRECTED_PPRGB_TEST_BEGIN");
+
+            // Official token list identifies this RGB asset as symbol PPRGB.
+            const list = await post("/market/api/getTokenList", {});
+            const assets = Array.isArray(list?.data) ? list.data : [];
+            const pprgb = assets.find(x =>
+              String(x?.symbol || x?.name || "").toUpperCase() === "PPRGB" &&
+              String(x?.token || "").startsWith("rgb:")
+            );
+
+            if (!pprgb) {
+              console.log("STOP: PPRGB_RGB_ASSET_NOT_FOUND");
+              return;
+            }
+
+            console.log("VERIFIED_API_ASSET_MATCH", JSON.stringify(redact({
+              name: pprgb.name,
+              symbol: pprgb.symbol,
+              chainName: pprgb.chainName,
+              token: pprgb.token,
+              totalSupply: pprgb.totalSupply,
+              decimals: pprgb.decimals
+            }), null, 2));
+
+            // Official NAAPI tests document token as ticker (e.g. NOSTR),
+            // and order-listing direction as uppercase BUY/SELL.
+            await post("/market/api/orderListing", {
+              page: 1, count: 50, token: "PPRGB", type: "BUY"
+            });
+            await post("/market/api/orderListing", {
+              page: 1, count: 50, token: "PPRGB", type: "SELL"
+            });
+
+            // Official history test documents token as ticker, type as
+            // buy/sell/empty, and status as open/history/empty.
+            await post("/market/api/orderHistoryV1", {
+              page: 1, count: 50, token: "PPRGB",
+              type: "", eventId: "", status: "", address: ""
+            });
+            await post("/market/api/orderHistoryV1", {
+              page: 1, count: 50, token: "PPRGB",
+              type: "", eventId: "", status: "history", address: ""
+            });
+            await post("/market/api/orderHistoryV1", {
+              page: 1, count: 50, token: "PPRGB",
+              type: "buy", eventId: "", status: "history", address: ""
+            });
+            await post("/market/api/orderHistoryV1", {
+              page: 1, count: 50, token: "PPRGB",
+              type: "sell", eventId: "", status: "history", address: ""
+            });
+
+            console.log("READ_ONLY_CORRECTED_PPRGB_TEST_END");
+          })().catch(error => {
+            console.error("CORRECTED_TEST_FAILED:", error.message);
+            process.exitCode = 1;
+          });
+          NODE

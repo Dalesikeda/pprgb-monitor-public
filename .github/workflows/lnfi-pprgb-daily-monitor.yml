@@ -55,20 +55,34 @@ jobs:
             return json && Object.prototype.hasOwnProperty.call(json, "data") ? json.data : json;
           }
 
+          function firstDefined(obj, keys) {
+            for (const key of keys) {
+              if (obj && obj[key] !== undefined && obj[key] !== null && obj[key] !== "") return obj[key];
+            }
+            return null;
+          }
+
           function toNumber(value) {
+            if (value === null || value === undefined || value === "") return null;
             const n = Number(value);
             return Number.isFinite(n) ? n : null;
           }
 
+          function extractRows(data, keys) {
+            if (Array.isArray(data)) return data;
+            for (const key of keys) if (Array.isArray(data?.[key])) return data[key];
+            return [];
+          }
+
           function normalizeOrders(rows, expectedType) {
             return rows.map((row) => ({
-              type: String(row?.type || expectedType || "").toUpperCase(),
-              price: toNumber(row?.price),
-              volume: toNumber(row?.volume),
-              dealVolume: toNumber(row?.deal_volume) ?? 0,
-              status: String(row?.status || "UNKNOWN").toUpperCase(),
-              createdAt: row?.create_time || null,
-              id: row?.id ?? null
+              type: String(firstDefined(row, ["type", "order_type"]) || expectedType || "").toUpperCase(),
+              price: toNumber(firstDefined(row, ["price", "deal_price", "dealPrice"])),
+              volume: toNumber(firstDefined(row, ["volume", "amount", "quantity"])),
+              dealVolume: toNumber(firstDefined(row, ["deal_volume", "dealVolume", "filled_volume"])) ?? 0,
+              status: String(firstDefined(row, ["status", "order_status"]) || "UNKNOWN").toUpperCase(),
+              createdAt: firstDefined(row, ["create_time", "created_at", "createTime"]),
+              id: firstDefined(row, ["id", "order_id", "orderId"])
             })).filter((x) =>
               x.type === expectedType &&
               x.price !== null && x.price > 0 &&
@@ -82,23 +96,30 @@ jobs:
             });
             const total = Number(first?.sumCount ?? 0);
             const firstRows = Array.isArray(first?.orderPOS) ? first.orderPOS : [];
-            if (!Number.isFinite(total) || total < 0) {
-              throw new Error(`${type}: invalid sumCount`);
-            }
+            if (!Number.isFinite(total) || total < 0) throw new Error(`${type}: invalid sumCount`);
             const pages = Math.ceil(total / PAGE_SIZE);
-            if (pages > MAX_PAGES) {
-              throw new Error(`${type}: ${total} orders exceed safe limit; refusing incomplete depth`);
-            }
+            if (pages > MAX_PAGES) throw new Error(`${type}: ${total} orders exceed safe limit; refusing incomplete depth`);
             const rows = [...firstRows];
+            let pagesRead = 1;
             for (let page = 2; page <= pages; page++) {
               const next = await post("/market/api/orderListing", {
                 page, count: PAGE_SIZE, token: "PPRGB", type
               });
               const pageRows = Array.isArray(next?.orderPOS) ? next.orderPOS : [];
               rows.push(...pageRows);
+              pagesRead++;
               if (pageRows.length === 0) break;
             }
-            return { totalReported: total, rows: normalizeOrders(rows, type), pagesRequested: pages };
+            const normalized = normalizeOrders(rows, type);
+            const complete = pagesRead === pages && rows.length >= total;
+            return {
+              totalReported: total,
+              rawRowsFetched: rows.length,
+              normalizedRows: normalized,
+              pagesExpected: pages,
+              pagesRead,
+              paginationComplete: complete
+            };
           }
 
           function summarizeDepth(orders, side) {
@@ -124,7 +145,18 @@ jobs:
             };
           }
 
-          function simulateSell(buyLevels, quantity) {
+          function simulateSell(buyLevels, quantity, allowEstimate) {
+            if (!allowEstimate) {
+              return {
+                requestedTokens: quantity,
+                filledTokens: null,
+                unfilledTokens: null,
+                grossSats: null,
+                averagePrice: null,
+                fills: [],
+                note: "Order-book pagination was incomplete; refusing to present an executable-exit estimate."
+              };
+            }
             let remaining = quantity;
             let grossSats = 0;
             const fills = [];
@@ -136,55 +168,101 @@ jobs:
               remaining -= filled;
               fills.push({ price: level.price, quantity: filled });
             }
+            const filledTokens = quantity - remaining;
             return {
               requestedTokens: quantity,
-              filledTokens: quantity - remaining,
+              filledTokens,
               unfilledTokens: remaining,
               grossSats: Math.round(grossSats),
-              averagePrice: quantity - remaining > 0 ? grossSats / (quantity - remaining) : null,
+              averagePrice: filledTokens > 0 ? grossSats / filledTokens : null,
               fills,
               fee: null,
               netSats: null,
-              note: "Fee is not deducted because the API fee field and its units have not been independently verified."
+              note: "Gross order-book simulation only; fee and settlement costs are not deducted."
             };
+          }
+
+          async function getTradeHistory() {
+            // Lnfi's public naapi documents status='open'|'history' and type='buy'|'sell'|'';
+            // keep the raw response because the public SDK does not define a stable trade-row schema.
+            const body = {
+              page: 1,
+              count: 100,
+              type: "",
+              token: "PPRGB",
+              eventId: "",
+              status: "history",
+              address: ""
+            };
+            try {
+              const data = await post("/market/api/orderHistoryV1", body);
+              const rows = extractRows(data, ["orderPOS", "list", "rows", "records", "history", "data"]);
+              const normalized = rows.map((row) => ({
+                raw: row,
+                price: toNumber(firstDefined(row, ["deal_price", "dealPrice", "price", "trade_price", "tradePrice"])),
+                quantity: toNumber(firstDefined(row, ["deal_volume", "dealVolume", "trade_volume", "tradeVolume", "volume", "amount"])),
+                timestamp: firstDefined(row, ["deal_time", "dealTime", "event_time", "eventTime", "update_time", "create_time", "timestamp"]),
+                status: firstDefined(row, ["status", "order_status", "event_type", "eventType"]),
+                id: firstDefined(row, ["eventId", "event_id", "id", "order_id", "orderId"])
+              }));
+              return {
+                queried: true,
+                query: body,
+                rowCount: rows.length,
+                records: normalized,
+                interpretation: rows.length
+                  ? "History rows returned. A verified last execution is only reported when the row fields and execution semantics can be confirmed; inspect raw records."
+                  : "No rows returned for this query. This does not prove that no trades occurred; API filters or response schema may differ.",
+                rawResponse: data
+              };
+            } catch (error) {
+              return {
+                queried: false,
+                query: body,
+                rowCount: null,
+                records: [],
+                error: String(error?.message || error),
+                interpretation: "History endpoint query failed; no last execution price is claimed."
+              };
+            }
           }
 
           async function main() {
             const timestamp = new Date().toISOString();
 
             const tokenData = await post("/market/api/getTokenList", {});
-            const tokenRows = Array.isArray(tokenData) ? tokenData :
-              Array.isArray(tokenData?.list) ? tokenData.list :
-              Array.isArray(tokenData?.tokenList) ? tokenData.tokenList : [];
+            const tokenRows = extractRows(tokenData, ["list", "tokenList", "tokens"]);
+            // Strict matching: never fall back to ticker/name alone.
             const token = tokenRows.find((x) =>
-              String(x?.token || x?.assetId || x?.asset_id || "").toLowerCase() === EXPECTED_TOKEN_ID.toLowerCase()
-            ) || tokenRows.find((x) =>
-              String(x?.symbol || x?.name || "").toUpperCase() === "PPRGB" &&
-              String(x?.type || "").toUpperCase() === "RGB"
+              String(firstDefined(x, ["token", "assetId", "asset_id", "assetID", "contract", "asset"])) .toLowerCase()
+                === EXPECTED_TOKEN_ID.toLowerCase()
             );
-
             if (!token) {
-              throw new Error("Could not match PPRGB RGB asset in token list; refusing to use same-name assets from other networks.");
+              throw new Error("Exact expected RGB asset ID was not found in Lnfi token list; refusing ticker-only fallback.");
             }
 
-            const [buyResult, sellResult] = await Promise.all([
+            const [buyResult, sellResult, tradeHistory] = await Promise.all([
               getAllOrders("BUY"),
-              getAllOrders("SELL")
+              getAllOrders("SELL"),
+              getTradeHistory()
             ]);
 
-            const buyDepth = summarizeDepth(buyResult.rows, "BUY");
-            const sellDepth = summarizeDepth(sellResult.rows, "SELL");
+            const buyDepth = summarizeDepth(buyResult.normalizedRows, "BUY");
+            const sellDepth = summarizeDepth(sellResult.normalizedRows, "SELL");
             const bestBid = buyDepth.levels[0] || null;
             const bestAsk = sellDepth.levels[0] || null;
-            const simulatedExit = simulateSell(buyDepth.levels, HOLDINGS);
+            const paginationComplete = buyResult.paginationComplete && sellResult.paginationComplete;
+            const simulatedExit = simulateSell(buyDepth.levels, HOLDINGS, paginationComplete);
 
+            const assetType = firstDefined(token, ["type", "assetType", "asset_type", "tokenType", "token_type", "protocol"]);
             const snapshot = {
               generatedAt: timestamp,
               assetIdentity: {
-                matched: true,
+                matchedExactTokenId: true,
                 expectedTokenId: EXPECTED_TOKEN_ID,
+                detectedTypeField: assetType,
                 tokenRecord: token,
-                verificationNote: "Matched against Lnfi public token-list response. This API match is not an independent RGB chain proof."
+                verificationNote: "Exact token ID matched against Lnfi public token-list response. This is not independent RGB chain proof."
               },
               holdings: {
                 tokens: HOLDINGS,
@@ -194,6 +272,21 @@ jobs:
               market: {
                 buyOrderCountReported: buyResult.totalReported,
                 sellOrderCountReported: sellResult.totalReported,
+                buyPagination: {
+                  pagesExpected: buyResult.pagesExpected,
+                  pagesRead: buyResult.pagesRead,
+                  rawRowsFetched: buyResult.rawRowsFetched,
+                  normalizedRows: buyResult.normalizedRows.length,
+                  complete: buyResult.paginationComplete
+                },
+                sellPagination: {
+                  pagesExpected: sellResult.pagesExpected,
+                  pagesRead: sellResult.pagesRead,
+                  rawRowsFetched: sellResult.rawRowsFetched,
+                  normalizedRows: sellResult.normalizedRows.length,
+                  complete: sellResult.paginationComplete
+                },
+                paginationComplete,
                 buyDepth,
                 sellDepth,
                 bestBid,
@@ -201,33 +294,40 @@ jobs:
                 spreadSats: bestBid && bestAsk ? bestAsk.price - bestBid.price : null,
                 simulatedExit
               },
+              tradeHistory,
               limitations: [
-                "Only orders with status INIT are counted as active depth.",
-                "The API's historical trade endpoint is not used to claim a verified last execution price.",
-                "A listing price is not proof of an executed trade.",
-                "Fee is not deducted because fee units are not verified.",
-                "The public token-list match is not independent on-chain asset verification."
+                "Exact Lnfi token ID match does not independently prove RGB chain state.",
+                "Only INIT orders are counted as active order-book depth.",
+                "Historical endpoint response is preserved raw; a last execution price is not asserted until schema and execution semantics are verified.",
+                "Order-book simulation is gross and does not deduct unverified fees or settlement costs.",
+                "Orders can be cancelled or changed after the snapshot."
               ]
             };
 
             fs.writeFileSync("pprgb-snapshot.json", JSON.stringify(snapshot, null, 2));
             fs.writeFileSync("pprgb-orders.json", JSON.stringify({
               generatedAt: timestamp,
-              buyOrders: buyResult.rows,
-              sellOrders: sellResult.rows
+              buyOrders: buyResult.normalizedRows,
+              sellOrders: sellResult.normalizedRows,
+              tradeHistory
             }, null, 2));
 
             console.log("PPRGB snapshot generated.");
             console.log(JSON.stringify({
               generatedAt: timestamp,
-              assetMatched: true,
-              assetType: token?.type || null,
-              tokenId: token?.token || token?.assetId || token?.asset_id || null,
+              exactAssetIdMatched: true,
+              detectedAssetType: assetType,
+              tokenId: EXPECTED_TOKEN_ID,
+              buyPagination: snapshot.market.buyPagination,
+              sellPagination: snapshot.market.sellPagination,
               bestBid,
               bestAsk,
               spreadSats: snapshot.market.spreadSats,
               totalBuyDepthTokens: buyDepth.totalRemainingTokens,
-              simulatedExit
+              simulatedExit,
+              historyQuerySucceeded: tradeHistory.queried,
+              historyRows: tradeHistory.rowCount,
+              historyInterpretation: tradeHistory.interpretation
             }, null, 2));
           }
 

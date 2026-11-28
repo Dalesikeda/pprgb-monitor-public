@@ -1,0 +1,98 @@
+name: Lnfi PPRGB data inspection (read-only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read PPRGB asset, orders and history
+        env:
+          API_BASE: https://market-api.lnfi.network
+        run: |
+          node <<'NODE'
+          const base = process.env.API_BASE;
+
+          function redact(value, depth = 0) {
+            if (depth > 8) return "[nested]";
+            if (Array.isArray(value)) return value.slice(0, 30).map(v => redact(v, depth + 1));
+            if (!value || typeof value !== "object") return value;
+            const out = {};
+            for (const [key, val] of Object.entries(value)) {
+              if (/(address|pubkey|npub|owner|maker|seller|buyer|signature|secret|private.?key)/i.test(key)) {
+                out[key] = "[redacted]";
+              } else {
+                out[key] = redact(val, depth + 1);
+              }
+            }
+            return out;
+          }
+
+          async function post(path, body = {}) {
+            const response = await fetch(base + path, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(15000)
+            });
+            const raw = await response.text();
+            let data = null;
+            try { data = JSON.parse(raw); } catch {}
+            console.log(`\n===== ${path} | HTTP ${response.status} =====`);
+            if (data !== null) {
+              const output = JSON.stringify(redact(data), null, 2);
+              console.log(output.length > 10000 ? output.slice(0, 10000) + "\n...[truncated]" : output);
+            } else {
+              console.log(raw.slice(0, 800));
+            }
+            if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
+            return data;
+          }
+
+          function findArray(value, depth = 0) {
+            if (Array.isArray(value)) return value;
+            if (!value || typeof value !== "object" || depth > 5) return [];
+            for (const key of ["data", "list", "records", "rows", "items", "result"]) {
+              const found = findArray(value[key], depth + 1);
+              if (found.length) return found;
+            }
+            return [];
+          }
+
+          (async () => {
+            console.log("READ_ONLY_PPRGB_INSPECTION_BEGIN");
+            const tokenResponse = await post("/market/api/getTokenList", {});
+            const assets = findArray(tokenResponse);
+            const matches = assets.filter(x => JSON.stringify(x).toLowerCase().includes("pprgb"));
+            console.log(`\nPPRGB_ASSET_MATCH_COUNT=${matches.length}`);
+
+            if (!matches.length) {
+              console.log("PPRGB_NOT_FOUND_IN_PUBLIC_TOKEN_LIST");
+              return;
+            }
+
+            const asset = matches[0];
+            console.log("\n===== MATCHED PPRGB ASSET =====");
+            console.log(JSON.stringify(redact(asset), null, 2).slice(0, 6000));
+
+            const token = asset.token ?? asset.tokenAddress ?? asset.address ?? asset.assetId ?? asset.asset_id;
+            if (!token) {
+              console.log("NO_RECOGNIZED_TOKEN_IDENTIFIER_FIELD; stopping before order queries.");
+              return;
+            }
+
+            console.log(`\nPPRGB_TOKEN_IDENTIFIER=${token}`);
+            await post("/market/api/orderListing", { page: 1, count: 50, token, type: "buy" });
+            await post("/market/api/orderListing", { page: 1, count: 50, token, type: "sell" });
+            await post("/market/api/orderHistoryV1", { page: 1, count: 30, token, type: "all", status: "all" });
+            console.log("\nREAD_ONLY_PPRGB_INSPECTION_END");
+          })().catch(error => {
+            console.error("INSPECTION_FAILED:", error.message);
+            process.exitCode = 1;
+          });
+          NODE

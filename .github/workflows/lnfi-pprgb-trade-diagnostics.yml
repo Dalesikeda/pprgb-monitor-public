@@ -17,110 +17,14 @@ jobs:
           API_BASE: https://market-api.lnfi.network
         run: |
           set -euo pipefail
-          node <<'NODE'
-          const fs = require("node:fs");
+          printf '%s' 'Y29uc3QgZnMgPSByZXF1aXJlKCJub2RlOmZzIik7CmNvbnN0IGJhc2UgPSBwcm9jZXNzLmVudi5BUElfQkFTRTsKY29uc3QgdGlja2VyID0gIlBQUkdCIjsKY29uc3QgdG9rZW5JZCA9ICJyZ2I6dlY5V1NreGQtVDZBYWlGaC1CbXNOWl9MLTB3MEdGRzMtUEFrUEN4YS1YY3dKY1BVIjsKY29uc3QgcGFkID0gbiA9PiBTdHJpbmcobikucGFkU3RhcnQoMiwgIjAiKTsKZnVuY3Rpb24gc3RhbXAoZCkgewogIHJldHVybiBgJHtkLmdldFVUQ0Z1bGxZZWFyKCl9LSR7cGFkKGQuZ2V0VVRDTW9udGgoKSsxKX0tJHtwYWQoZC5nZXRVVENEYXRlKCkpfSAke3BhZChkLmdldFVUQ0hvdXJzKCkpfToke3BhZChkLmdldFVUQ01pbnV0ZXMoKSl9OiR7cGFkKGQuZ2V0VVRDU2Vjb25kcygpKX1gOwp9CmFzeW5jIGZ1bmN0aW9uIHBvc3QocGF0aCwgYm9keSkgewogIGNvbnN0IHJlcyA9IGF3YWl0IGZldGNoKGJhc2UgKyBwYXRoLCB7CiAgICBtZXRob2Q6ICJQT1NUIiwKICAgIGhlYWRlcnM6IHsiY29udGVudC10eXBlIjoiYXBwbGljYXRpb24vanNvbiJ9LAogICAgYm9keTogSlNPTi5zdHJpbmdpZnkoYm9keSksCiAgICBzaWduYWw6IEFib3J0U2lnbmFsLnRpbWVvdXQoMjAwMDApCiAgfSk7CiAgY29uc3QgcmF3ID0gYXdhaXQgcmVzLnRleHQoKTsKICBsZXQganNvbiA9IG51bGw7CiAgdHJ5IHsganNvbiA9IEpTT04ucGFyc2UocmF3KTsgfSBjYXRjaCB7fQogIHJldHVybiB7aHR0cFN0YXR1czpyZXMuc3RhdHVzLGh0dHBPazpyZXMub2ssanNvbixyYXdUZXh0Ompzb24gPyBudWxsIDogcmF3LnNsaWNlKDAsMzAwMCl9Owp9CmFzeW5jIGZ1bmN0aW9uIG1haW4oKSB7CiAgY29uc3Qgbm93ID0gbmV3IERhdGUoKSwgc3RhcnQgPSBuZXcgRGF0ZShub3cuZ2V0VGltZSgpLTcqODY0MDAwMDApLCBwcm9iZXM9W107CiAgZm9yIChjb25zdCB0b2tlbiBvZiBbdGlja2VyLHRva2VuSWRdKSB7CiAgICBmb3IgKGNvbnN0IHR5cGUgb2YgWyJ0cmFuc2ZlciIsImFwcHJvdmUiXSkgewogICAgICBjb25zdCByZXF1ZXN0PXt0eXBlLHRva2VuLGV2ZW50SWQ6IiIsYWRkcmVzczoiIixwYWdlOjEsY291bnQ6MTAwfTsKICAgICAgY29uc3QgbmFtZT1gdG9rZW5FdmVudHNfJHt0eXBlfV8ke3Rva2VuPT09dGlja2VyPyJ0aWNrZXIiOiJyZ2JfaWQifWA7CiAgICAgIHRyeSB7IHByb2Jlcy5wdXNoKHtuYW1lLHJlcXVlc3QscmVzdWx0OmF3YWl0IHBvc3QoIi9hc3NldHMvYXBpL3Rva2VuRXZlbnRzIixyZXF1ZXN0KX0pOyB9CiAgICAgIGNhdGNoKGUpIHsgcHJvYmVzLnB1c2goe25hbWUscmVxdWVzdCxyZXN1bHQ6e2Vycm9yOlN0cmluZyhlKX19KTsgfQogICAgfQogIH0KICBjb25zdCBrbGluZVJlcXVlc3Q9e3Rva2VuQWRkcmVzczp0b2tlbklkLHN0YXJ0RGF0YVRpbWU6c3RhbXAoc3RhcnQpLGVuZERhdGFUaW1lOnN0YW1wKG5vdyl9OwogIHRyeSB7IHByb2Jlcy5wdXNoKHtuYW1lOiJrbGluZV9leGFjdF9yZ2JfaWRfN2QiLHJlcXVlc3Q6a2xpbmVSZXF1ZXN0LHJlc3VsdDphd2FpdCBwb3N0KCIvbWFya2V0L2FwaS9rbGluZSIsa2xpbmVSZXF1ZXN0KX0pOyB9CiAgY2F0Y2goZSkgeyBwcm9iZXMucHVzaCh7bmFtZToia2xpbmVfZXhhY3RfcmdiX2lkXzdkIixyZXF1ZXN0OmtsaW5lUmVxdWVzdCxyZXN1bHQ6e2Vycm9yOlN0cmluZyhlKX19KTsgfQogIGZzLndyaXRlRmlsZVN5bmMoInBwcmdiLXRyYWRlLWRpYWdub3N0aWNzLmpzb24iLEpTT04uc3RyaW5naWZ5KHsKICAgIGdlbmVyYXRlZEF0Om5vdy50b0lTT1N0cmluZygpLGFzc2V0Ont0aWNrZXIsZXhhY3RSZ2JBc3NldElkOnRva2VuSWR9LAogICAgbm90ZToiVHJhbnNmZXIgZXZlbnRzIGFyZSBub3QgYXV0b21hdGljYWxseSB0cmFkZXMuIEEgdHJhZGUgbmVlZHMgY29ycm9ib3JhdGluZyBvcmRlci9leGVjdXRpb24gZXZpZGVuY2UuIixwcm9iZXMKICB9LG51bGwsMikpOwogIGZvciAoY29uc3QgcCBvZiBwcm9iZXMpIHsKICAgIGNvbnN0IHI9cC5yZXN1bHR8fHt9LCBqPXIuanNvbnx8e30sIGQ9ai5kYXRhPz9qOwogICAgY29uc3Qgcm93Q291bnQ9QXJyYXkuaXNBcnJheShkKT9kLmxlbmd0aDpBcnJheS5pc0FycmF5KGQ/Lmxpc3QpP2QubGlzdC5sZW5ndGg6QXJyYXkuaXNBcnJheShkPy5yb3dzKT9kLnJvd3MubGVuZ3RoOkFycmF5LmlzQXJyYXkoZD8ucmVjb3Jkcyk/ZC5yZWNvcmRzLmxlbmd0aDpudWxsOwogICAgY29uc29sZS5sb2coSlNPTi5zdHJpbmdpZnkoe25hbWU6cC5uYW1lLGh0dHBTdGF0dXM6ci5odHRwU3RhdHVzPz9udWxsLGh0dHBPazpyLmh0dHBPaz8/bnVsbCxhcGlDb2RlOmouY29kZT8/bnVsbCxhcGlNZXNzYWdlOmoubXNnPz9qLm1lc3NhZ2U/P251bGwscm93Q291bnQscmVzcG9uc2VQcmV2aWV3OmouZGF0YT8/aj8/ci5yYXdUZXh0Pz9yLmVycm9yPz9udWxsfSkpOwogIH0KICBjb25zb2xlLmxvZygiRGlhZ25vc3RpY3MgZmluaXNoZWQ7IHJhdyByZXNwb25zZXMgc2F2ZWQuIik7Cn0KbWFpbigpLmNhdGNoKGU9Pntjb25zb2xlLmVycm9yKGU/LnN0YWNrfHxTdHJpbmcoZSkpO3Byb2Nlc3MuZXhpdENvZGU9MTt9KTsK' | base64 --decode > /tmp/pprgb-diagnose.js
+          node /tmp/pprgb-diagnose.js
 
-          const base = process.env.API_BASE;
-          const TOKEN_TICKER = "PPRGB";
-          const TOKEN_ID = "rgb:vV9WSkxd-T6AaiFh-BmsNZ_L-0w0GFG3-PAkPCxa-XcwJcPU";
-
-          function dateTime(d) {
-            const pad = (n) => String(n).padStart(2, "0");
-            return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
-          }
-
-          async function post(path, body) {
-            const response = await fetch(base + path, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(body),
-              signal: AbortSignal.timeout(20000)
-            });
-            const raw = await response.text();
-            let parsed;
-            try { parsed = JSON.parse(raw); }
-            catch {
-              return {
-                httpStatus: response.status,
-                isHttpOk: response.ok,
-                isJson: false,
-                rawText: raw.slice(0, 5000)
-              };
-            }
-            return {
-              httpStatus: response.status,
-              isHttpOk: response.ok,
-              isJson: true,
-              apiCode: parsed?.code ?? null,
-              apiMessage: parsed?.msg ?? parsed?.message ?? null,
-              response: parsed
-            };
-          }
-
-          async function main() {
-            const now = new Date();
-            const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-            const startDataTime = dateTime(start);
-            const endDataTime = dateTime(now);
-
-            const probes = [];
-
-            // The official SDK documents tokenEvents(type, token, eventId, address, page, count).
-            // Test the ticker and the exact RGB asset ID; do not treat transfers as trades by themselves.
-            for (const token of [TOKEN_TICKER, TOKEN_ID]) {
-              for (const type of ["transfer", "approve"]) {
-                const label = `tokenEvents_${type}_${token === TOKEN_TICKER ? "ticker" : "full_rgb_id"}`;
-                try {
-                  probes.push({
-                    label,
-                    endpoint: "/assets/api/tokenEvents",
-                    request: { type, token, eventId: "", address: "", page: 1, count: 100 },
-                    result: await post("/assets/api/tokenEvents", {
-                      type, token, eventId: "", address: "", page: 1, count: 100
-                    })
-                  });
-                } catch (e) {
-                  probes.push({ label, endpoint: "/assets/api/tokenEvents", error: String(e) });
-                }
-              }
-            }
-
-            // The official SDK documents tokenAddress for Kline; try the exact RGB ID only.
-            try {
-              const request = { tokenAddress: TOKEN_ID, startDataTime, endDataTime };
-              probes.push({
-                label: "kline_exact_rgb_asset_id_last_7_days",
-                endpoint: "/market/api/kline",
-                request,
-                result: await post("/market/api/kline", request)
-              });
-            } catch (e) {
-              probes.push({ label: "kline_exact_rgb_asset_id_last_7_days", error: String(e) });
-            }
-
-            const output = {
-              generatedAt: now.toISOString(),
-              timezoneNote: "Kline request timestamps are UTC formatted as YYYY-MM-DD HH:mm:ss.",
-              asset: { ticker: TOKEN_TICKER, exactRgbAssetId: TOKEN_ID },
-              probes
-            };
-
-            fs.writeFileSync("pprgb-trade-diagnostics.json", JSON.stringify(output, null, 2));
-
-            console.log("PPRGB diagnostics completed.");
-            for (const p of probes) {
-              const r = p.result || {};
-              const data = r.response?.data ?? r.response ?? null;
-              const keys = data && typeof data === "object" && !Array.isArray(data) ? Object.keys(data) : [];
-              const rows = Array.isArray(data) ? data :
-                (Array.isArray(data?.list) ? data.list :
-                (Array.isArray(data?.rows) ? data.rows :
-                (Array.isArray(data?.records) ? data.records :
-                (Array.isArray(data?.data) ? data.data : null))));
-              console.log(JSON.stringify({
-                label: p.label,
-                endpoint: p.endpoint,
-                httpStatus: r.httpStatus ?? null,
-                isHttpOk: r.isHttpOk ?? null,
-                isJson: r.isJson ?? null,
-                apiCode: r.apiC
+      - name: Upload diagnostic response
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pprgb-trade-diagnostics
+          path: pprgb-trade-diagnostics.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -457,10 +457,12 @@ jobs:
                   if (seen.has(key)) continue;
                   seen.add(key);
                   const priority = score(fullText,publishedAt,q);
+                  const statusMatch = String(url || "").match(/(?:x\\.com|twitter\\.com)\\/[^/]+\\/status\\/(\\d+)/i);
                   result.items.push({
                     category:"Social & public posts", platform:q.platform, source:q.label,
                     title:title || q.label, authorHandle:null, publishedAt:publishedAt || null,
                     excerpt:fullText.slice(0,500), fullText, bodyExtracted:true, url:url || null,
+                    verifiedPostId:!!statusMatch,
                     priority
                   });
                   count++;
@@ -606,8 +608,10 @@ jobs:
               sourceCount:queries.length + xAccounts.length + bskyQueries.length + 2, collectedCount:result.items.length,
               platforms:[...new Set(result.items.map(x=>x.platform))],
               priorityOrder:"重大消息 > 当天消息 > 近7天消息",
-              xSourceCount:2,
+              xSourceCount:queries.filter(q=>q.platform==="X").length + xAccounts.length,
+              xKeywordSourceCount:queries.filter(q=>q.platform==="X").length,
               xCollectedCount:result.items.filter(x=>x.platform==="X").length,
+              xKeywordCollectedCount:result.items.filter(x=>x.platform==="X" && /X (?:全网搜索|关键词备用实例)/.test(x.source||"")).length,
               xHealthy:result.items.some(x=>x.platform==="X" && x.bodyExtracted===true && x.verifiedPostId),
               xFeedChecks,
               note:"覆盖公开可访问的 X 指定账号 RSS、X 关键词 RSS、Reddit RSS、Google News RSS、Bluesky 公开搜索 API、GitHub 公开议题搜索；各平台独立统计。Google News 是新闻索引，GitHub 是开发议题，不冒充社交平台原帖；访问失败会明确标注。重大级别仅作关键词初筛，必须核验原文后再判断事实。"

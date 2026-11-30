@@ -470,7 +470,7 @@ jobs:
                       if (alt) tweetBody = alt[2];
                     }
                     const excerpt = tweetBody ? clean(tweetBody) : "";
-                    const timeMatch = itemHtml.match(/<time\\b[^>]*datetime=["']([^"']+)["']/i);
+                    const timeMatch = itemHtml.match(/<time[^>]*datetime=["']([^"']+)["']/i);
                     const publishedAt = timeMatch ? timeMatch[1] : null;
                     const hasRealPostText = excerpt.length >= 20 &&
                       !/Tweets \d+ Following|Followers \d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);

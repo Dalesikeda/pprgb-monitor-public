@@ -454,8 +454,8 @@ jobs:
                 // Nitter RSS often stores the numeric status ID in <guid>;
                 // the status URL may be plain text outside the <link> element.
                 const guid = decodeFeedText(tagValue(block, "guid"));
-                const statusMatch = (String(link || "") + " " + block).match(/\\/status\\/(\\d{10,})/);
-                const guidMatch = String(guid).match(/^\\s*(\\d{10,})\\s*$/);
+                const statusMatch = (String(link || "") + " " + block).match(/\/status\/(\d{10,})/);
+                const guidMatch = String(guid).match(/^\s*(\d{10,})\s*$/);
                 const postId = statusMatch?.[1] || guidMatch?.[1];
                 if (!postId) continue;
                 const description = tagValue(block, "description") || tagValue(block, "content") || tagValue(block, "encoded") || tagValue(block, "summary");

@@ -404,11 +404,12 @@ jobs:
             const t = text.toLowerCase();
             const major = /(mainnet.{0,30}(launch|live|release)|gateway.{0,30}(mainnet|launch|live)|迁移完成|主网上线|正式上线|重大升级|安全漏洞|被盗|攻击|exploit|hacked|security incident|延期|推迟|暂停|停止开发|token migration|contract migration)/i.test(text);
             const pprgb = /pprgb|pprgbthereal|rgbp2p/i.test(t) || /PPRGB/i.test(source?.label || "");
+            const ecosystemRelevant = pprgb || /rgb|lnfi|lightning|bitcoin/i.test(t);
             const parsedDate = date ? new Date(date) : null;
             const validDate = parsedDate && Number.isFinite(parsedDate.getTime());
             const today = validDate && parsedDate.toISOString().slice(0,10) === new Date().toISOString().slice(0,10);
             const recent = validDate && (Date.now() - parsedDate.getTime()) <= 7*86400000 && (Date.now() - parsedDate.getTime()) >= 0;
-            return { major: !!(major && pprgb), today: !!today, recent: !!recent, rank: major && pprgb ? 300 : today ? 200 : recent ? 100 : 0 };
+            return { major: !!(major && ecosystemRelevant), today: !!today, recent: !!recent, rank: major && ecosystemRelevant ? 300 : today ? 200 : recent ? 100 : 0 };
           }
           async function main() {
             for (const q of queries) {

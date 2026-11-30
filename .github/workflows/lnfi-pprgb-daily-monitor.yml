@@ -447,18 +447,35 @@ jobs:
                     seenSocialPostIds.add(postId);
                     const directUrl = "https://x.com/PPRGBthereal/status/" + postId;
                     const pos = html.indexOf(post.href);
-                    // Read only the matching timeline item, not the surrounding profile/navigation chrome.
-                    const itemStart = html.lastIndexOf('class="timeline-item', pos);
-                    const nextItem = html.indexOf('class="timeline-item', pos + post.href.length);
-                    const itemHtml = itemStart >= 0
-                      ? html.slice(itemStart, nextItem > itemStart ? nextItem : Math.min(html.length, itemStart + 12000))
+                    // Mirror themes use different card wrappers; locate the nearest known post boundary.
+                    const boundaryRe = /<(article|div|li)\\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
+                    let itemStart = -1;
+                    let boundary;
+                    while ((boundary = boundaryRe.exec(html)) && boundary.index < pos) itemStart = boundary.index;
+                    const nextBoundaryRe = /<(article|div|li)\\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
+                    nextBoundaryRe.lastIndex = Math.max(pos + post.href.length, 0);
+                    const nextBoundary = nextBoundaryRe.exec(html);
+                    let itemHtml = itemStart >= 0
+                      ? html.slice(itemStart, nextBoundary ? nextBoundary.index : Math.min(html.length, itemStart + 22000))
                       : "";
-                    const tweetBody = itemHtml ? extractTweetContent(itemHtml) : "";
+                    // Fallback only when the local window contains exactly this post ID.
+                    if (!itemHtml) {
+                      const local = html.slice(Math.max(0, pos - 10000), Math.min(html.length, pos + 12000));
+                      const ids = [...local.matchAll(/\\/status\\/([0-9]{10,})/g)].map(m => m[1]);
+                      if (ids.length === 1 && ids[0] === postId) itemHtml = local;
+                    }
+                    let tweetBody = itemHtml ? extractTweetContent(itemHtml) : "";
+                    if (!tweetBody && itemHtml) {
+                      const alt = itemHtml.match(/<(div|p)[^>]*(?:class=["'][^"']*(?:tweet-text|post-content|tweet-body)[^"']*["']|data-testid=["']tweetText["'])[^>]*>([\\s\\S]*?)<\\/\\1>/i);
+                      if (alt) tweetBody = alt[2];
+                    }
                     const excerpt = tweetBody ? clean(tweetBody) : "";
                     const hasRealPostText = excerpt.length >= 20 &&
-                      !/Tweets \d+ Following|Followers \d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);
+                      !/Tweets \\d+ Following|Followers \\d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);
                     if (!hasRealPostText) {
-                      result.sourceNotes.push("推文 " + postId + " 已识别链接，但未能从对应帖子区块提取正文；不把页面导航文字当作推文内容");
+                      const cardCount = (html.match(/(?:timeline-item|tweet-card|tweet-item|data-testid=["']tweet["'])/gi) || []).length;
+                      const bodyCount = (html.match(/tweet-content|tweet-text|tweet-body|tweetText/gi) || []).length;
+                      result.sourceNotes.push("推文 " + postId + " 正文未提取；诊断：cardMarkers=" + cardCount + ", bodyMarkers=" + bodyCount + ", matchedCard=" + (itemStart >= 0) + "。不使用导航文字替代正文");
                       continue;
                     }
                     result.items.push({

@@ -412,7 +412,11 @@ jobs:
                 const html = await get(source.url);
                 if (source.name === "PPRGB X profile mirror (third-party)") {
                   const text = clean(html);
-                  const statusLinks = [...html.matchAll(/href=["']([^"']*PPRGBthereal\\/status\\/([0-9]{10,}))[^"']*["']/gi)];
+                  const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map(m => m[1]);
+                  const statusLinks = hrefs.map(href => {
+                    const match = href.match(/PPRGBthereal\/status\/([0-9]{10,})/i);
+                    return match ? match[1] : null;
+                  }).filter(Boolean);
                   const seenPosts = new Set();
                   for (const match of statusLinks) {
                     const postId = match[2];
@@ -584,7 +588,7 @@ jobs:
                   : "• 风险阈值：当前模拟均价高于 550 sat 提醒线；仍需持续观察。");
               }
               const newsTitles = (socialNews.items || []).filter(x => x.category === "RGB ecosystem news").map(x => x.title).join(" ").toLowerCase();
-              if (/rc\\.2|release candidate|测试候选/.test(newsTitles)) {
+              if (/rc[.]2|release candidate|测试候选/.test(newsTitles)) {
                 rows.push("• 基本面解读：当前采集到的是 RGB 协议候选测试版本相关信息，说明底层开发仍在推进，但候选版本不等于稳定版发布，也不能直接证明 PPRGB 的迁移或应用已完成。");
               } else {
                 rows.push("• 基本面解读：本次新闻标题不足以确认 PPRGB 关键里程碑已完成；需等待钱包主网支持、Lnfi 到 RGB Gateway 实测及原生合约迁移公告等可验证证据。");

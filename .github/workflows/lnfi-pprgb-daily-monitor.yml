@@ -507,8 +507,6 @@ jobs:
                   if (!seenPosts.size) {
                     result.sourceNotes.push(source.name + " (@" + source.handle + "): 镜像未返回可核验的单条推文链接；本次不伪造推文 URL");
                   }
-
-                }
               } catch (e) {
                 result.sourceNotes.push(source.name + ": unavailable (" + String(e.message || e).slice(0,120) + ")");
               }

@@ -397,12 +397,14 @@ jobs:
             const m = s.match(new RegExp("<(?:[\\w.-]+:)?" + n + "\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?" + n + "\\s*>","i"));
             return m ? m[1] : "";
           };
-          function score(text, date) {
+          function score(text, date, source) {
             const t = text.toLowerCase();
             const major = /(mainnet.{0,30}(launch|live|release)|gateway.{0,30}(mainnet|launch|live)|迁移完成|主网上线|正式上线|重大升级|安全漏洞|被盗|攻击|exploit|hacked|security incident|延期|推迟|暂停|停止开发|token migration|contract migration)/i.test(text);
-            const pprgb = /pprgb|pprgbthereal|rgbp2p/i.test(t);
-            const today = date && new Date(date).toISOString().slice(0,10) === new Date().toISOString().slice(0,10);
-            const recent = date && (Date.now() - new Date(date).getTime()) <= 7*86400000;
+            const pprgb = /pprgb|pprgbthereal|rgbp2p/i.test(t) || /PPRGB/i.test(source?.label || "");
+            const parsedDate = date ? new Date(date) : null;
+            const validDate = parsedDate && Number.isFinite(parsedDate.getTime());
+            const today = validDate && parsedDate.toISOString().slice(0,10) === new Date().toISOString().slice(0,10);
+            const recent = validDate && (Date.now() - parsedDate.getTime()) <= 7*86400000 && (Date.now() - parsedDate.getTime()) >= 0;
             return { major: !!(major && pprgb), today: !!today, recent: !!recent, rank: major && pprgb ? 300 : today ? 200 : recent ? 100 : 0 };
           }
           async function main() {
@@ -426,7 +428,7 @@ jobs:
                   const key = url || (q.platform + "|" + fullText.slice(0,120));
                   if (seen.has(key)) continue;
                   seen.add(key);
-                  const priority = score(fullText,publishedAt);
+                  const priority = score(fullText,publishedAt,q);
                   result.items.push({
                     category:"Social & public posts", platform:q.platform, source:q.label,
                     title:title || q.label, authorHandle:null, publishedAt:publishedAt || null,

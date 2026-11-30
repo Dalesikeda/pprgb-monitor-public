@@ -386,13 +386,13 @@ jobs:
             { platform: "Google News", label: "新闻索引 RGB Bitcoin", url: "https://news.google.com/rss/search?q=%22RGB%20protocol%22%20Bitcoin&hl=en-US&gl=US&ceid=US:en" }
           ];
           const seen = new Set();
-          const clean = s => String(s || "").replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g,"$1")
-            .replace(/<script[\\s\\S]*?<\\/script>/gi," ").replace(/<[^>]+>/g," ")
+          const clean = s => String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1")
+            .replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<[^>]+>/g," ")
             .replace(/&nbsp;/gi," ").replace(/&amp;/gi,"&").replace(/&quot;/gi,'"')
             .replace(/&#39;/gi,"'").replace(/&lt;/gi,"<").replace(/&gt;/gi,">")
             .replace(/&#x([0-9a-f]+);/gi,(_,h)=>String.fromCodePoint(parseInt(h,16)))
-            .replace(/&#(\\d+);/g,(_,n)=>String.fromCodePoint(Number(n)))
-            .replace(/\\s+/g," ").trim();
+            .replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n)))
+            .replace(/\s+/g," ").trim();
           const tag = (s,n) => {
             const m = s.match(new RegExp("<(?:[\\w.-]+:)?" + n + "\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?" + n + "\\s*>","i"));
             return m ? m[1] : "";
@@ -411,7 +411,7 @@ jobs:
                 const res = await fetch(q.url,{headers:{"user-agent":"Mozilla/5.0 PPRGBMonitor/2.0"},signal:AbortSignal.timeout(15000)});
                 if (!res.ok) throw new Error("HTTP " + res.status);
                 const xml = await res.text();
-                const entries = [...xml.matchAll(/<(item|entry)\\b[^>]*>([\\s\\S]*?)<\\/\\1>/gi)];
+                const entries = [...xml.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)];
                 let count = 0;
                 for (const e of entries) {
                   const b = e[2];

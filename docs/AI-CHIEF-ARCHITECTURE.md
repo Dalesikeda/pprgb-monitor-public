@@ -49,7 +49,7 @@ Natural-language messages remain the primary interface.
 
 Telegram Bot API -> secure webhook receiver -> owner allowlist -> durable update queue -> Chief Orchestrator -> specialist modules/tools -> approval gate when required -> Telegram response.
 
-A persistent application runtime is required for responsive conversations and background workers. GitHub Actions remains useful for scheduled data collection, existing PPRGB reporting, CI, and bounded batch jobs; it is not the long-running conversational server.
+Proposed first runtime: Cloudflare Workers webhook + D1 storage, to minimize server maintenance. GitHub Actions remains useful for scheduled data collection, existing PPRGB reporting, CI, and bounded batch jobs; it is not the conversational server. The initial scaffold is in `worker/`.
 
 Use a durable database for users, conversation summaries, tasks, approvals, source records, and audit events. Keep credentials in deployment secrets, never in Git.
 
@@ -84,7 +84,7 @@ Use a durable database for users, conversation summaries, tasks, approvals, sour
 
 ## External requirements
 
-The existing Telegram bot token is already stored as a GitHub Actions secret according to project history. Do not request or commit it again.
+The existing Telegram bot token is already stored as a GitHub Actions secret according to project history. Do not request or commit it again. The current PPRGB daily workflow and bootstrap workflow both call `getUpdates`; Telegram does not allow polling and webhook delivery simultaneously. Before enabling the new webhook, migrate those workflows to use a stored chat ID and remove polling from them.
 
 A persistent runtime and a model-provider API credential are required for live AI chat. A ChatGPT subscription is not itself an API credential; API usage and billing are separate. Obtain the provider key through its official console and store it only as a deployment secret.
 

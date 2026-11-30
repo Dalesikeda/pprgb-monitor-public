@@ -427,63 +427,133 @@ jobs:
             const result = { collectedAt: new Date().toISOString(), items: [], sourceNotes: [] };
             const seenSocialPostIds = new Set();
 
+            function decodeFeedText(value) {
+              let text = String(value || "").replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, "$1");
+              text = text
+                .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&")
+                .replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
+                .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+                .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+                .replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+              return clean(text.replace(/<[^>]*>/g, " "));
+            }
+
+            function tagValue(block, tag) {
+              const re = new RegExp("<(?:[\\w.-]+:)?" + tag + "\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?" + tag + "\\s*>", "i");
+              const match = block.match(re);
+              return match ? match[1] : "";
+            }
+
+            function parseRss(xml, source, feedUrl) {
+              const entries = [...xml.matchAll(/<(item|entry)\\b[^>]*>([\\s\\S]*?)<\\/\\1>/gi)];
+              const parsed = [];
+              for (const entry of entries) {
+                const block = entry[2];
+                const linkTag = block.match(/<link\\b[^>]*href=["']([^"']+)["'][^>]*\\/?>/i);
+                const link = linkTag ? linkTag[1] : decodeFeedText(tagValue(block, "link") || tagValue(block, "guid"));
+                const idMatch = String(link).match(/\\/status\\/(\\d{10,})/);
+                if (!idMatch) continue;
+                const description = tagValue(block, "description") || tagValue(block, "content") || tagValue(block, "encoded") || tagValue(block, "summary");
+                const body = decodeFeedText(description);
+                const date = decodeFeedText(tagValue(block, "pubDate") || tagValue(block, "published") || tagValue(block, "updated"));
+                if (body.length < 20) continue;
+                parsed.push({
+                  category: "Tracked X account posts",
+                  source: source.name,
+                  title: source.name + " 原帖 " + idMatch[1],
+                  authorHandle: source.handle,
+                  authorName: source.name,
+                  publishedAt: date || null,
+                  excerpt: body,
+                  fullText: body,
+                  bodyLength: body.length,
+                  bodyExtracted: true,
+                  url: "https://x.com/" + source.handle + "/status/" + idMatch[1],
+                  mirrorUrl: feedUrl,
+                  verifiedPostId: idMatch[1]
+                });
+              }
+              return parsed;
+            }
+
             for (const source of sources) {
-              try {
-                let html = "";
-                let mirrorUrl = "https://teapawt.net/" + source.handle;
+              let collectedForAccount = 0;
+              const feedCandidates = [
+                "https://teapawt.net/" + source.handle + "/rss",
+                "https://teapaw.org/" + source.handle + "/rss",
+                "https://teapawt.org/" + source.handle + "/rss"
+              ];
+              let rssErrors = [];
+              for (const feedUrl of feedCandidates) {
                 try {
-                  html = await get(mirrorUrl);
-                } catch (primaryError) {
-                  mirrorUrl = "https://teapaw.org/" + source.handle;
-                  html = await get(mirrorUrl);
+                  const xml = await get(feedUrl);
+                  const posts = parseRss(xml, source, feedUrl);
+                  for (const post of posts) {
+                    if (seenSocialPostIds.has(post.verifiedPostId)) continue;
+                    seenSocialPostIds.add(post.verifiedPostId);
+                    result.items.push(post);
+                    collectedForAccount++;
+                    if (collectedForAccount >= 5) break;
+                  }
+                  if (collectedForAccount > 0) {
+                    result.sourceNotes.push(source.name + ": RSS 正文采集成功，来源 " + feedUrl);
+                    break;
+                  }
+                  rssErrors.push(feedUrl + " returned no parseable post bodies");
+                } catch (e) {
+                  rssErrors.push(feedUrl + ": " + String(e.message || e).slice(0, 100));
                 }
-                const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map(m => m[1]);
-                const handlePattern = new RegExp("(?:https?:\\/\\/[^/]+)?\\/?" + source.handle + "\\/status\\/([0-9]{10,})", "i");
-                const statusLinks = hrefs.map(href => {
-                  const match = href.match(handlePattern);
-                  return match ? { postId: match[1], href } : null;
-                }).filter(Boolean);
+                if (collectedForAccount >= 5) break;
+              }
+
+              // RSS is the primary structured source. Fall back to HTML only when RSS yielded no bodies.
+              if (collectedForAccount === 0) {
+                try {
+                  let html = "";
+                  let mirrorUrl = "https://teapawt.net/" + source.handle;
+                  try {
+                    html = await get(mirrorUrl);
+                  } catch {
+                    mirrorUrl = "https://teapaw.org/" + source.handle;
+                    html = await get(mirrorUrl);
+                  }
+                  const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map(m => m[1]);
+                  const handlePattern = new RegExp("(?:https?:\\\\/\\\\/[^/]+)?\\\\/?" + source.handle + "\\\\/status\\\\/([0-9]{10,})", "i");
+                  const statusLinks = hrefs.map(href => {
+                    const match = href.match(handlePattern);
+                    return match ? { postId: match[1], href } : null;
+                  }).filter(Boolean);
                   const seenPosts = new Set();
                   for (const post of statusLinks) {
                     const postId = post.postId;
                     if (seenPosts.has(postId) || seenSocialPostIds.has(postId)) continue;
                     seenPosts.add(postId);
-                    seenSocialPostIds.add(postId);
                     const directUrl = "https://x.com/" + source.handle + "/status/" + postId;
                     const pos = html.indexOf(post.href);
-                    // Mirror themes use different card wrappers; locate the nearest known post boundary.
-                    const boundaryRe = /<(article|div|li)\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
+                    const boundaryRe = /<(article|div|li)\\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
                     let itemStart = -1;
                     let boundary;
                     while ((boundary = boundaryRe.exec(html)) && boundary.index < pos) itemStart = boundary.index;
-                    const nextBoundaryRe = /<(article|div|li)\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
+                    const nextBoundaryRe = /<(article|div|li)\\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
                     nextBoundaryRe.lastIndex = Math.max(pos + post.href.length, 0);
                     const nextBoundary = nextBoundaryRe.exec(html);
                     let itemHtml = itemStart >= 0
                       ? html.slice(itemStart, nextBoundary ? nextBoundary.index : Math.min(html.length, itemStart + 22000))
                       : "";
-                    // Fallback only when the local window contains exactly this post ID.
                     if (!itemHtml) {
                       const local = html.slice(Math.max(0, pos - 10000), Math.min(html.length, pos + 12000));
-                      const ids = [...local.matchAll(/\/status\/([0-9]{10,})/g)].map(m => m[1]);
+                      const ids = [...local.matchAll(/\\/status\\/([0-9]{10,})/g)].map(m => m[1]);
                       if (ids.length === 1 && ids[0] === postId) itemHtml = local;
                     }
                     let tweetBody = itemHtml ? extractTweetContent(itemHtml) : "";
                     if (!tweetBody && itemHtml) {
-                      const alt = itemHtml.match(/<(div|p)[^>]*(?:class=["'][^"']*(?:tweet-text|post-content|tweet-body)[^"']*["']|data-testid=["']tweetText["'])[^>]*>([\s\S]*?)<\/\1>/i);
+                      const alt = itemHtml.match(/<(div|p)[^>]*(?:class=["'][^"']*(?:tweet-text|post-content|tweet-body)["']|data-testid=["']tweetText["'])[^>]*>([\\s\\S]*?)<\\/\\1>/i);
                       if (alt) tweetBody = alt[2];
                     }
                     const excerpt = tweetBody ? clean(tweetBody) : "";
                     const timeMatch = itemHtml.match(/<time[^>]*datetime=["']([^"']+)["']/i);
                     const publishedAt = timeMatch ? timeMatch[1] : null;
-                    const hasRealPostText = excerpt.length >= 20 &&
-                      !/Tweets \d+ Following|Followers \d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);
-                    if (!hasRealPostText) {
-                      const cardCount = (html.match(/(?:timeline-item|tweet-card|tweet-item|data-testid=["']tweet["'])/gi) || []).length;
-                      const bodyCount = (html.match(/tweet-content|tweet-text|tweet-body|tweetText/gi) || []).length;
-                      result.sourceNotes.push("推文 " + postId + " 正文未提取；诊断：cardMarkers=" + cardCount + ", bodyMarkers=" + bodyCount + ", matchedCard=" + (itemStart >= 0) + "。不使用导航文字替代正文");
-                      continue;
-                    }
+                    if (excerpt.length < 20 || /Tweets \\d+ Following|Followers \\d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt)) continue;
                     result.items.push({
                       category: "Tracked X account posts",
                       source: source.name,
@@ -499,17 +569,24 @@ jobs:
                       mirrorUrl,
                       verifiedPostId: postId
                     });
-                    if (seenPosts.size >= 5) break;
+                    seenSocialPostIds.add(postId);
+                    collectedForAccount++;
+                    if (collectedForAccount >= 5) break;
                   }
-                  if (!seenPosts.size) {
-                    result.sourceNotes.push(source.name + " (@" + source.handle + "): 镜像未返回可核验的单条推文链接；本次不伪造推文 URL");
+                  if (collectedForAccount > 0) {
+                    result.sourceNotes.push(source.name + ": HTML fallback 正文采集成功，来源 " + mirrorUrl);
                   }
-              } catch (e) {
-                result.sourceNotes.push(source.name + ": unavailable (" + String(e.message || e).slice(0,120) + ")");
+                } catch (e) {
+                  result.sourceNotes.push(source.name + ": RSS 和 HTML 均不可用；RSS诊断=" + rssErrors.join(" | ") + "；HTML=" + String(e.message || e).slice(0, 120));
+                }
+              }
+
+              if (collectedForAccount === 0) {
+                result.sourceNotes.push(source.name + " (@" + source.handle + "): RSS/HTML 均未取得可核验正文；本次不把空结果解释为账号没有发帖");
               }
             }
 
-            const socialPosts = result.items.filter(item => item.category === "Tracked X account posts");
+          const socialPosts = result.items.filter(item => item.category === "Tracked X account posts");
             result.collectionSummary = {
               trackedPostCount: socialPosts.length,
               postsWithFullText: socialPosts.filter(item => item.bodyExtracted === true && item.fullText).length,

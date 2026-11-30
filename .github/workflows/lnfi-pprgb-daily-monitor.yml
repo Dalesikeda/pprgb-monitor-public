@@ -3,7 +3,7 @@ name: Lnfi PPRGB daily monitor (read-only)
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 23 * * *"
+    - cron: "0 2 * * *"
 
 permissions:
   contents: write
@@ -435,7 +435,8 @@ jobs:
               : /(?:\\bRGB\\b.{0,80}(?:mainnet|gateway|migration|release|launch|上线|迁移|升级|漏洞|被盗|攻击|延期|推迟|暂停|停止开发)|(?:mainnet|gateway|migration|release|launch|上线|迁移|升级|漏洞|被盗|攻击|延期|推迟|暂停|停止开发).{0,80}\\bRGB\\b|\\bLnfi\\b.{0,80}(?:RGB|gateway|mainnet|migration|launch|上线|迁移|延期|推迟|暂停|停止开发))/i.test(text);
             const parsedDate = date ? new Date(date) : null;
             const validDate = parsedDate && Number.isFinite(parsedDate.getTime());
-            const today = validDate && parsedDate.toISOString().slice(0,10) === new Date().toISOString().slice(0,10);
+            const localDay = d => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+            const today = validDate && localDay(parsedDate) === localDay(new Date());
             const recent = validDate && (Date.now() - parsedDate.getTime()) <= 7*86400000 && (Date.now() - parsedDate.getTime()) >= 0;
             return { major: !!(major && ecosystemRelevant), today: !!today, recent: !!recent, rank: major && ecosystemRelevant ? 300 : today ? 200 : recent ? 100 : 0 };
           }
@@ -696,6 +697,7 @@ jobs:
           const historyRows = snapshot.tradeHistory?.totalRowsAcrossAttempts || 0;
           const socialNews = JSON.parse(fs.readFileSync("pprgb-social-news.json", "utf8"));
           const generatedAt = snapshot.generatedAt || new Date().toISOString();
+          const beijingTime = value => value ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "时间未取得";
 
           function summarizeSocialPost(post) {
             const t = String(post.excerpt || "").replace(/\s+/g, " ").trim();
@@ -723,7 +725,7 @@ jobs:
 
           const lines = [
             "📊 PPRGB 每日监控",
-            "生成时间（UTC）：" + generatedAt,
+            "生成时间（北京时间）：" + beijingTime(generatedAt),
             "资产身份：Lnfi 资产列表精确 ID 匹配",
             "持仓：775 枚｜成本均价：630 sat｜总成本：488,250 sat",
             "",
@@ -762,7 +764,7 @@ jobs:
                 .slice(0, 5);
               if (!posts.length) return ["• 本次未能从可访问的公开跨平台来源提取有效正文；不把采集失败解释为没有相关消息。"];
               return posts.flatMap((x, i) => [
-                "• " + (i + 1) + ". [" + (x.priority?.major ? "重大消息" : x.priority?.today ? "当天消息" : "近期消息") + "] " + (x.platform || "公开来源") + "｜" + (x.source || "来源未标明") + (x.publishedAt ? "｜发布时间：" + x.publishedAt : "｜发布时间：未取得"),
+                "• " + (i + 1) + ". [" + (x.priority?.major ? "重大消息" : x.priority?.today ? "当天消息" : "近期消息") + "] " + (x.platform || "公开来源") + "｜" + (x.source || "来源未标明") + (x.publishedAt ? "｜发布时间（北京时间）：" + beijingTime(x.publishedAt) : "｜发布时间：未取得"),
                 ...summarizeSocialPost(x).map(line => "  " + line),
                 "  内容摘录：" + String(x.fullText || x.excerpt || "").slice(0, 180),
                 "  原文：" + (x.url || "链接未取得")

@@ -56,7 +56,7 @@ async function askModel(env, userId, text) {
     },
     body: JSON.stringify({
       model: env.AI_MODEL,
-      messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history, { role: "user", content: text }],
+      messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
       temperature: 0.4,
     }),
     signal: AbortSignal.timeout(25000),
@@ -118,6 +118,12 @@ export default {
     } catch {
       return json({ ok: false, error: "invalid_json" }, 400);
     }
+    const incomingMessage = update.message;
+    if (!incomingMessage ||
+        incomingMessage.chat?.type !== "private" ||
+        String(incomingMessage.from?.id) !== String(env.OWNER_TELEGRAM_ID)) {
+      return json({ ok: true, ignored: true });
+    }
     if (update.update_id !== undefined) {
       const inserted = await env.DB.prepare(
         "INSERT OR IGNORE INTO processed_updates (update_id, created_at) VALUES (?, ?)"
@@ -125,7 +131,7 @@ export default {
       if (inserted.meta?.changes === 0) return json({ ok: true, duplicate: true });
     }
     try {
-      if (update.message) await handleMessage(env, update.message);
+      await handleMessage(env, incomingMessage);
       return json({ ok: true });
     } catch (error) {
       console.error("AI Chief update failed:", error?.message || "unknown");

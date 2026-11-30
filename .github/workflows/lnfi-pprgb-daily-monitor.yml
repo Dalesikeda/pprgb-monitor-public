@@ -533,6 +533,30 @@ jobs:
           const socialNews = JSON.parse(fs.readFileSync("pprgb-social-news.json", "utf8"));
           const generatedAt = snapshot.generatedAt || new Date().toISOString();
 
+          function summarizeSocialPost(post) {
+            const t = String(post.excerpt || "").replace(/\s+/g, " ").trim();
+            const bullets = [];
+            if (/social asset|RGB.*Bitcoin|since 2023/i.test(t)) {
+              bullets.push("定位：项目方将 PPRGB 定位为 RGB 生态社交资产，并称自 2023 年起持续建设。");
+            }
+            if (/rgbp2p\.trade|peer-to-peer market/i.test(t)) {
+              bullets.push("产品：项目方称正在建设 RGB 资产 P2P 市场，挂单由用户钱包预签名，买方钱包自行验证资产历史，平台不托管资产。");
+            }
+            if (/live on Signet|Signet today/i.test(t)) {
+              bullets.push("进度：P2P 市场目前运行在 Signet 测试网；这不等于 RGB 主网已上线。");
+            }
+            if (/gateway/i.test(t) && /Lnfi/i.test(t)) {
+              bullets.push("进度：Lnfi 到 RGB 钱包的 Gateway 被描述为测试中，目标是连接 RGB 钱包、P2P 市场及 Lightning。");
+            }
+            if (/still lives on Lnfi|still on Lnfi/i.test(t)) {
+              bullets.push("资产状态：项目方明确表示 PPRGB 目前仍在 Lnfi，不能视为已迁移到原生 RGB 合约。");
+            }
+            if (!bullets.length && t.length) {
+              bullets.push("正文已抓取，但未命中已配置的主题规则；请以原帖为准，暂不自动推断项目进展。");
+            }
+            return bullets;
+          }
+
           const lines = [
             "📊 PPRGB 每日监控",
             "生成时间（UTC）：" + generatedAt,
@@ -567,7 +591,8 @@ jobs:
             "【PPRGB 推文精选】",
             ...(socialNews.items || []).filter(x => x.category === "PPRGB social posts").slice(0, 3).flatMap(x => [
               "• " + x.title,
-              (x.excerpt || "").slice(0, 650),
+              ...summarizeSocialPost(x).map(line => "重点：" + line),
+              "原文摘录：" + (x.excerpt || "").slice(0, 260),
               "打开 X 原帖：" + x.url
             ]),
             ...(socialNews.sourceNotes || []).map(x => "采集说明：" + x),

@@ -1,8 +1,8 @@
-name = "ai-chief-telegram"
+name = "my-personal-ai-chief"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "ai-chief-db"
-database_id = "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+database_id = "024de764-eaaa-49c3-80c9-c175b52a897d"

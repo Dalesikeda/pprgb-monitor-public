@@ -1,6 +1,7 @@
 name: Lnfi PPRGB daily monitor (read-only)
 
 on:
+  push:
   workflow_dispatch:
   schedule:
     - cron: "0 2 * * *"

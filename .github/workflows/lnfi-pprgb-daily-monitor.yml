@@ -388,6 +388,25 @@ jobs:
             { platform: "Google News", label: "新闻索引 Lnfi RGB Gateway", url: "https://news.google.com/rss/search?q=Lnfi%20RGB%20Gateway%20when:7d&hl=en-US&gl=US&ceid=US:en" },
             { platform: "Reddit", label: "Reddit 搜索 PPRGB（备用入口）", url: "https://old.reddit.com/search.rss?q=PPRGB&sort=new&t=week" }
           ];
+          // Public RSSHub mirrors are fallback probes for X keyword search.
+          // Availability is not guaranteed; record each host independently.
+          const xKeywordTerms = ["PPRGB", "RGB Bitcoin", "Lnfi RGB"];
+          const xKeywordMirrors = [
+            "https://rsshub.rssforever.com",
+            "https://hub.slarker.me",
+            "https://rsshub.pseudoyu.com",
+            "https://rsshub.rss.tips",
+            "https://rsshub.ktachibana.party"
+          ];
+          for (const host of xKeywordMirrors) {
+            for (const term of xKeywordTerms) {
+              queries.push({
+                platform: "X",
+                label: "X 关键词备用实例 " + new URL(host).host + " — " + term,
+                url: host + "/twitter/keyword/" + encodeURIComponent(term)
+              });
+            }
+          }
           const seen = new Set();
           const clean = s => String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1")
             .replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<[^>]+>/g," ")

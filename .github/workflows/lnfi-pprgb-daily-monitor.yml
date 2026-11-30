@@ -377,11 +377,13 @@ jobs:
           node <<'NODE'
           const fs = require("node:fs");
 
+          // Only monitor the five user-approved X accounts. No broad ecosystem/news searches.
           const sources = [
-            { name: "RGB Protocol updates", url: "https://rgb.info/category/updates/" },
-            { name: "RGB Protocol Association news", url: "https://rgbprotocol.org/see-all-news/" },
-            { name: "PPRGB public profile mirror (third-party)", url: "https://teapawt.net/PPRGBthereal" },
-            { name: "PPRGB public profile mirror fallback (third-party)", url: "https://teapaw.org/PPRGBthereal" }
+            { name: "Utexo", handle: "utexocom" },
+            { name: "KaleidoSwap", handle: "kaleidoswap" },
+            { name: "Viktor Ihnatiuk", handle: "VIhnatiuk" },
+            { name: "Lnfi Network", handle: "LnfiNetwork" },
+            { name: "PPRGB", handle: "PPRGBthereal" }
           ];
 
           function clean(s) {
@@ -429,23 +431,28 @@ jobs:
             const seenSocialPostIds = new Set();
 
             for (const source of sources) {
-              if (source.name.includes("fallback") &&
-                  result.items.some(item => item.category === "PPRGB social posts")) continue;
               try {
-                const html = await get(source.url);
-                if (source.name.startsWith("PPRGB public profile mirror")) {
-                  const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map(m => m[1]);
-                  const statusLinks = hrefs.map(href => {
-                    const match = href.match(/(?:https?:\/\/[^/]+)?\/?PPRGBthereal\/status\/([0-9]{10,})/i);
-                    return match ? { postId: match[1], href } : null;
-                  }).filter(Boolean);
+                let html = "";
+                let mirrorUrl = "https://teapawt.net/" + source.handle;
+                try {
+                  html = await get(mirrorUrl);
+                } catch (primaryError) {
+                  mirrorUrl = "https://teapaw.org/" + source.handle;
+                  html = await get(mirrorUrl);
+                }
+                const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map(m => m[1]);
+                const handlePattern = new RegExp("(?:https?:\\/\\/[^/]+)?\\/?" + source.handle + "\\/status\\/([0-9]{10,})", "i");
+                const statusLinks = hrefs.map(href => {
+                  const match = href.match(handlePattern);
+                  return match ? { postId: match[1], href } : null;
+                }).filter(Boolean);
                   const seenPosts = new Set();
                   for (const post of statusLinks) {
                     const postId = post.postId;
                     if (seenPosts.has(postId) || seenSocialPostIds.has(postId)) continue;
                     seenPosts.add(postId);
                     seenSocialPostIds.add(postId);
-                    const directUrl = "https://x.com/PPRGBthereal/status/" + postId;
+                    const directUrl = "https://x.com/" + source.handle + "/status/" + postId;
                     const pos = html.indexOf(post.href);
                     // Mirror themes use different card wrappers; locate the nearest known post boundary.
                     const boundaryRe = /<(article|div|li)\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
@@ -481,59 +488,39 @@ jobs:
                       continue;
                     }
                     result.items.push({
-                      category: "PPRGB social posts",
+                      category: "Tracked X account posts",
                       source: source.name,
-                      title: "PPRGB 原帖 " + postId,
-                      authorHandle: "PPRGBthereal",
-                      authorName: "PPRGBthereal",
+                      title: source.name + " 原帖 " + postId,
+                      authorHandle: source.handle,
+                      authorName: source.name,
                       publishedAt,
                       excerpt,
                       fullText: excerpt,
                       bodyLength: excerpt.length,
                       bodyExtracted: true,
                       url: directUrl,
-                      mirrorUrl: source.url,
+                      mirrorUrl,
                       verifiedPostId: postId
                     });
                     if (seenPosts.size >= 5) break;
                   }
                   if (!seenPosts.size) {
-                    result.sourceNotes.push("PPRGB X 镜像未返回可核验的单条推文链接；本次不伪造推文 URL");
+                    result.sourceNotes.push(source.name + " (@" + source.handle + "): 镜像未返回可核验的单条推文链接；本次不伪造推文 URL");
                   }
-                } else {
-                  const links = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
-                  const seen = new Set();
-                  for (const m of links) {
-                    const title = clean(m[2]);
-                    let url = m[1];
-                    if (url.startsWith("/")) url = new URL(url, source.url).href;
-                    if (!url.startsWith("https://") || !url.includes("rgb")) continue;
-                    if (!title || title.length < 18 || title.length > 180 || seen.has(url)) continue;
-                    if (/read more|learn more|image|home|about/i.test(title)) continue;
-                    seen.add(url);
-                    result.items.push({
-                      category: "RGB ecosystem news",
-                      source: source.name,
-                      title,
-                      excerpt: "",
-                      url
-                    });
-                    if (seen.size >= 5) break;
-                  }
-                  result.sourceNotes.push(source.name + ": " + seen.size + " article links collected");
+
                 }
               } catch (e) {
                 result.sourceNotes.push(source.name + ": unavailable (" + String(e.message || e).slice(0,120) + ")");
               }
             }
 
-            const socialPosts = result.items.filter(item => item.category === "PPRGB social posts");
+            const socialPosts = result.items.filter(item => item.category === "Tracked X account posts");
             result.collectionSummary = {
-              socialPostCount: socialPosts.length,
+              trackedPostCount: socialPosts.length,
               postsWithFullText: socialPosts.filter(item => item.bodyExtracted === true && item.fullText).length,
               postsMissingPublishedAt: socialPosts.filter(item => !item.publishedAt).length,
-              sourceCount: sources.length,
-              note: "Only successfully extracted post bodies are archived. A zero count means no verifiable post body was collected; it does not mean no new posts exist."
+              trackedAccountCount: sources.length,\n              trackedAccounts: sources.map(x => "@" + x.handle),
+              note: "Only successfully extracted post bodies from the five approved accounts are archived. A zero count means no verifiable post body was collected; it does not mean no new posts exist."
             };
             fs.writeFileSync("pprgb-social-news.json", JSON.stringify(result, null, 2));
             console.log(JSON.stringify({
@@ -562,19 +549,19 @@ jobs:
           if (!fs.existsSync(file)) throw new Error("Social archive file is missing.");
           const data = JSON.parse(fs.readFileSync(file, "utf8"));
           if (!Array.isArray(data.items)) throw new Error("Social archive has no items array.");
-          const posts = data.items.filter(x => x.category === "PPRGB social posts");
+          const posts = data.items.filter(x => x.category === "Tracked X account posts");
           const full = posts.filter(x => x.bodyExtracted === true && typeof x.fullText === "string" && x.fullText.length >= 20);
           const missing = posts.length - full.length;
           console.log(JSON.stringify({
             collectedAt: data.collectedAt,
-            socialPosts: posts.length,
+            trackedPosts: posts.length,
             fullTextPosts: full.length,
             missingFullText: missing,
             collectionSummary: data.collectionSummary || null,
             sourceNotes: data.sourceNotes || []
           }, null, 2));
-          if (missing > 0) console.warn("Some social post records do not contain a verified full body.");
-          if (posts.length === 0) console.warn("No verifiable PPRGB post body was collected in this run.");
+          if (missing > 0) console.warn("Some tracked-account post records do not contain a verified full body.");
+          if (posts.length === 0) console.warn("No verifiable post body from the five tracked accounts was collected in this run.");
           NODE
 
       - name: Upload PPRGB snapshot

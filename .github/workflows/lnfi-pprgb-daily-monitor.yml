@@ -415,16 +415,16 @@ jobs:
                   const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map(m => m[1]);
                   const statusLinks = hrefs.map(href => {
                     const match = href.match(/PPRGBthereal\/status\/([0-9]{10,})/i);
-                    return match ? match[1] : null;
+                    return match ? { postId: match[1], href } : null;
                   }).filter(Boolean);
                   const seenPosts = new Set();
-                  for (const match of statusLinks) {
-                    const postId = match;
+                  for (const post of statusLinks) {
+                    const postId = post.postId;
                     if (seenPosts.has(postId)) continue;
                     seenPosts.add(postId);
                     const directUrl = "https://x.com/PPRGBthereal/status/" + postId;
-                    const pos = html.indexOf(match[0]);
-                    const snippet = clean(html.slice(Math.max(0, pos - 900), Math.min(html.length, pos + 1800))).slice(0, 900);
+                    const pos = html.indexOf(post.href);
+                    const snippet = clean(html.slice(Math.max(0, pos - 1800), Math.min(html.length, pos + 2600))).slice(0, 1100);
                     result.items.push({
                       category: "PPRGB social posts",
                       source: source.name,
@@ -433,7 +433,7 @@ jobs:
                       url: directUrl,
                       mirrorUrl: source.url
                     });
-                    if (seenPosts.size >= 3) break;
+                    if (seenPosts.size >= 5) break;
                   }
                   if (!seenPosts.size) {
                     result.sourceNotes.push("PPRGB X 镜像未返回可核验的单条推文链接；本次不伪造推文 URL");
@@ -597,7 +597,7 @@ jobs:
               return rows;
             })(),
             "",
-            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。X 原帖链接只有在取得可核验推文 ID 时才生成；若镜像不可用，会明确说明，不会伪造链接。";
+            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。X 原帖链接只有在取得可核验推文 ID 时才生成；若镜像不可用，会明确说明，不会伪造链接。"
           ];
           const message = lines.join("\n").slice(0, 3900);
 

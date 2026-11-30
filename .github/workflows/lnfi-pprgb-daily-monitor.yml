@@ -369,263 +369,92 @@ jobs:
           });
           NODE
 
-      - name: Collect posts from two approved X accounts
+      - name: Collect cross-platform PPRGB and RGB posts
         if: success()
         continue-on-error: true
         shell: bash
         run: |
           node <<'NODE'
           const fs = require("node:fs");
-
-          // Only monitor the two user-approved X accounts. No broad ecosystem/news searches.
-          const sources = [
-            { name: "PPRGB", handle: "PPRGBthereal" },
-            { name: "WX_QKLSJS", handle: "WX_QKLSJS" }
+          const result = { collectedAt: new Date().toISOString(), items: [], sourceNotes: [], collectionSummary: {} };
+          const queries = [
+            { platform: "X", label: "X 全网搜索 PPRGB", url: "https://rsshub.app/twitter/search/PPRGB" },
+            { platform: "X", label: "X 全网搜索 RGB Bitcoin", url: "https://rsshub.app/twitter/search/RGB%20Bitcoin" },
+            { platform: "Reddit", label: "Reddit 搜索 PPRGB", url: "https://www.reddit.com/search.rss?q=PPRGB&sort=new&t=week" },
+            { platform: "Reddit", label: "Reddit 搜索 RGB protocol", url: "https://www.reddit.com/search.rss?q=%22RGB%20protocol%22&sort=new&t=week" },
+            { platform: "Google News", label: "新闻索引 PPRGB", url: "https://news.google.com/rss/search?q=PPRGB&hl=en-US&gl=US&ceid=US:en" },
+            { platform: "Google News", label: "新闻索引 RGB Bitcoin", url: "https://news.google.com/rss/search?q=%22RGB%20protocol%22%20Bitcoin&hl=en-US&gl=US&ceid=US:en" }
           ];
-
-          function clean(s) {
-            return String(s || "")
-              .replace(/<script[\s\S]*?<\/script>/gi, " ")
-              .replace(/<style[\s\S]*?<\/style>/gi, " ")
-              .replace(/<[^>]+>/g, " ")
-              .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
-              .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-              .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h,16)))
-              .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-              .replace(/\s+/g, " ").trim();
+          const seen = new Set();
+          const clean = s => String(s || "").replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g,"$1")
+            .replace(/<script[\\s\\S]*?<\\/script>/gi," ").replace(/<[^>]+>/g," ")
+            .replace(/&nbsp;/gi," ").replace(/&amp;/gi,"&").replace(/&quot;/gi,'"')
+            .replace(/&#39;/gi,"'").replace(/&lt;/gi,"<").replace(/&gt;/gi,">")
+            .replace(/&#x([0-9a-f]+);/gi,(_,h)=>String.fromCodePoint(parseInt(h,16)))
+            .replace(/&#(\\d+);/g,(_,n)=>String.fromCodePoint(Number(n)))
+            .replace(/\\s+/g," ").trim();
+          const tag = (s,n) => {
+            const m = s.match(new RegExp("<(?:[\\w.-]+:)?" + n + "\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?" + n + "\\s*>","i"));
+            return m ? m[1] : "";
+          };
+          function score(text, date) {
+            const t = text.toLowerCase();
+            const major = /(mainnet.{0,30}(launch|live|release)|gateway.{0,30}(mainnet|launch|live)|迁移完成|主网上线|正式上线|重大升级|安全漏洞|被盗|攻击|exploit|hacked|security incident|延期|推迟|暂停|停止开发|token migration|contract migration)/i.test(text);
+            const pprgb = /pprgb|pprgbthereal|rgbp2p/i.test(t);
+            const today = date && new Date(date).toISOString().slice(0,10) === new Date().toISOString().slice(0,10);
+            const recent = date && (Date.now() - new Date(date).getTime()) <= 7*86400000;
+            return { major: !!(major && pprgb), today: !!today, recent: !!recent, rank: major && pprgb ? 300 : today ? 200 : recent ? 100 : 0 };
           }
-
-
-          // Extract nested tweet-content safely; the prior non-greedy </div> could truncate text.
-          function extractTweetContent(html) {
-            const openRe = /<([a-z][\w:-]*)\b[^>]*class=["'][^"']*\btweet-content\b[^"']*["'][^>]*>/i;
-            const open = openRe.exec(html);
-            if (!open) return "";
-            const tag = open[1];
-            const tokenRe = new RegExp("</?" + tag + "\\b[^>]*>", "ig");
-            tokenRe.lastIndex = open.index + open[0].length;
-            let depth = 1;
-            let token;
-            while ((token = tokenRe.exec(html))) {
-              if (/^<\//.test(token[0])) depth--;
-              else if (!/\/>$/.test(token[0])) depth++;
-              if (depth === 0) return html.slice(open.index + open[0].length, token.index);
-            }
-            return "";
-          }
-
-          async function get(url) {
-            const res = await fetch(url, {
-              headers: { "user-agent": "Mozilla/5.0 (compatible; PPRGBMonitor/1.0)" },
-              signal: AbortSignal.timeout(18000)
-            });
-            if (!res.ok) throw new Error(url + " HTTP " + res.status);
-            return await res.text();
-          }
-
           async function main() {
-            const result = { collectedAt: new Date().toISOString(), items: [], sourceNotes: [] };
-            const seenSocialPostIds = new Set();
-
-            function decodeFeedText(value) {
-              let text = String(value || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
-              text = text
-                .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&")
-                .replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
-                .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
-                .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-                .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
-              return clean(text.replace(/<[^>]*>/g, " "));
-            }
-
-            function tagValue(block, tag) {
-              const safe = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-              const match = block.match(new RegExp("<(?:[\\w.-]+:)?" + safe + "\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?" + safe + "\\s*>", "i"));
-              return match ? match[1] : "";
-            }
-
-            function parseRss(xml, source, feedUrl) {
-              const entries = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)];
-              const parsed = [];
-              for (const entry of entries) {
-                const block = entry[1];
-                const guid = decodeFeedText(tagValue(block, "guid"));
-                const hrefMatch = (block.match(/https?:\/\/[^\s<]+\/status\/(\d{10,})/i) || [])[1];
-                const guidMatch = guid.match(/^\s*(\d{10,})\s*$/);
-                const postId = hrefMatch || (guidMatch && guidMatch[1]);
-                if (!postId) continue;
-                const creator = decodeFeedText(tagValue(block, "creator")).replace(/^@/, "").toLowerCase();
-                if (creator && creator !== source.handle.toLowerCase()) continue;
-                const description = tagValue(block, "description") || tagValue(block, "content") || tagValue(block, "encoded") || tagValue(block, "summary");
-                const body = decodeFeedText(description);
-                const date = decodeFeedText(tagValue(block, "pubDate") || tagValue(block, "published") || tagValue(block, "updated"));
-                if (body.length < 20) continue;
-                parsed.push({
-                  category: "Tracked X account posts",
-                  source: source.name,
-                  title: source.name + " 原帖 " + postId,
-                  authorHandle: source.handle,
-                  authorName: source.name,
-                  publishedAt: date || null,
-                  excerpt: body,
-                  fullText: body,
-                  bodyLength: body.length,
-                  bodyExtracted: true,
-                  url: "https://x.com/" + source.handle + "/status/" + postId,
-                  mirrorUrl: feedUrl,
-                  verifiedPostId: postId
-                });
-              }
-              return parsed;
-            }
-
-            for (const source of sources) {
-              let collectedForAccount = 0;
-              const feedCandidates = [
-                "https://teapawt.net/" + source.handle + "/rss",
-                "https://teapaw.org/" + source.handle + "/rss",
-                "https://teapawt.org/" + source.handle + "/rss"
-              ];
-              let rssErrors = [];
-              let htmlDiagnostic = "HTML fallback not attempted";
-              for (const feedUrl of feedCandidates) {
-                try {
-                  const xml = await get(feedUrl);
-                  const itemCount = [...xml.matchAll(/<(item|entry)\b[^>]*>/gi)].length;
-                  const tagPreview = [...xml.matchAll(/<([a-zA-Z][\w:.-]*)\b/g)].slice(0, 18).map(m => m[1]).join(",");
-                  const posts = parseRss(xml, source, feedUrl);
-                  rssErrors.push(feedUrl + " HTTP OK; chars=" + xml.length + "; entries=" + itemCount + "; parsed=" + posts.length);
-                  for (const post of posts) {
-                    if (seenSocialPostIds.has(post.verifiedPostId)) continue;
-                    seenSocialPostIds.add(post.verifiedPostId);
-                    result.items.push(post);
-                    collectedForAccount++;
-                    if (collectedForAccount >= 5) break;
-                  }
-                  if (collectedForAccount > 0) {
-                    result.sourceNotes.push(source.name + ": RSS 正文采集成功，来源 " + feedUrl);
-                    break;
-                  }
-                  // Keep the per-feed parse counts in diagnostics even when no body was extracted.
-                } catch (e) {
-                  rssErrors.push(feedUrl + ": " + String(e.message || e).slice(0, 100));
+            for (const q of queries) {
+              try {
+                const res = await fetch(q.url,{headers:{"user-agent":"Mozilla/5.0 PPRGBMonitor/2.0"},signal:AbortSignal.timeout(15000)});
+                if (!res.ok) throw new Error("HTTP " + res.status);
+                const xml = await res.text();
+                const entries = [...xml.matchAll(/<(item|entry)\\b[^>]*>([\\s\\S]*?)<\\/\\1>/gi)];
+                let count = 0;
+                for (const e of entries) {
+                  const b = e[2];
+                  const title = clean(tag(b,"title"));
+                  const body = clean(tag(b,"description") || tag(b,"content:encoded") || tag(b,"summary") || "");
+                  const rawLink = clean(tag(b,"link"));
+                  const href = (b.match(/<link[^>]+href=["']([^"']+)["']/i)||[])[1];
+                  const url = href || rawLink;
+                  const publishedAt = clean(tag(b,"pubDate") || tag(b,"published") || tag(b,"updated") || tag(b,"dc:date"));
+                  const fullText = [title,body].filter(Boolean).join(" — ");
+                  if (fullText.length < 20 || !/pprgb|rgb|bitcoin|lnfi|lightning/i.test(fullText)) continue;
+                  const key = url || (q.platform + "|" + fullText.slice(0,120));
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  const priority = score(fullText,publishedAt);
+                  result.items.push({
+                    category:"Social & public posts", platform:q.platform, source:q.label,
+                    title:title || q.label, authorHandle:null, publishedAt:publishedAt || null,
+                    excerpt:fullText.slice(0,500), fullText, bodyExtracted:true, url:url || null,
+                    priority
+                  });
+                  count++;
                 }
-                if (collectedForAccount >= 5) break;
-              }
-
-              // RSS is the primary structured source. Fall back to HTML only when RSS yielded no bodies.
-              if (collectedForAccount === 0) {
-                try {
-                  let html = "";
-                  let mirrorUrl = "https://teapawt.net/" + source.handle;
-                  try {
-                    html = await get(mirrorUrl);
-                  } catch (firstHtmlError) {
-                    htmlDiagnostic = mirrorUrl + " failed: " + String(firstHtmlError.message || firstHtmlError).slice(0, 120);
-                    mirrorUrl = "https://teapaw.org/" + source.handle;
-                    html = await get(mirrorUrl);
-                  }
-                  const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map(m => m[1]);
-                  const handlePattern = new RegExp("(?:https?:\\/\\/[^/]+)?\\/?" + source.handle + "\\/status\\/([0-9]{10,})", "i");
-                  const statusLinks = hrefs.map(href => {
-                    const match = href.match(handlePattern);
-                    return match ? { postId: match[1], href } : null;
-                  }).filter(Boolean);
-                  htmlDiagnostic = mirrorUrl + " HTTP OK; chars=" + html.length + "; statusLinks=" + statusLinks.length;
-                  const seenPosts = new Set();
-                  let inspectedLinks = 0;
-                  let foundTweetContainers = 0;
-                  let foundTweetBodies = 0;
-                  const bodyLengthSamples = [];
-                  for (const post of statusLinks) {
-                    const postId = post.postId;
-                    if (seenPosts.has(postId) || seenSocialPostIds.has(postId)) continue;
-                    seenPosts.add(postId);
-                    const directUrl = "https://x.com/" + source.handle + "/status/" + postId;
-                    const pos = html.indexOf(post.href);
-                    const boundaryRe = /<(article|div|li)\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
-                    let itemStart = -1;
-                    let boundary;
-                    while ((boundary = boundaryRe.exec(html)) && boundary.index < pos) itemStart = boundary.index;
-                    const nextBoundaryRe = /<(article|div|li)\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
-                    nextBoundaryRe.lastIndex = Math.max(pos + post.href.length, 0);
-                    const nextBoundary = nextBoundaryRe.exec(html);
-                    let itemHtml = itemStart >= 0
-                      ? html.slice(itemStart, nextBoundary ? nextBoundary.index : Math.min(html.length, itemStart + 22000))
-                      : "";
-                    if (!itemHtml) {
-                      const local = html.slice(Math.max(0, pos - 10000), Math.min(html.length, pos + 12000));
-                      const ids = [...local.matchAll(/\/status\/([0-9]{10,})/g)].map(m => m[1]);
-                      if (ids.length === 1 && ids[0] === postId) itemHtml = local;
-                    }
-                    inspectedLinks++;
-                    if (itemHtml) foundTweetContainers++;
-                    let tweetBody = itemHtml ? extractTweetContent(itemHtml) : "";
-                    if (tweetBody.length >= 20) foundTweetBodies++;
-                    if (bodyLengthSamples.length < 8) bodyLengthSamples.push({ id: postId, container: !!itemHtml, bodyLength: tweetBody.length, hasTweetContentClass: /tweet-content/i.test(itemHtml) });
-                    if (!tweetBody && itemHtml) {
-                      const alt = itemHtml.match(/<(div|p)[^>]*(?:class=["'][^"']*(?:tweet-text|post-content|tweet-body)["']|data-testid=["']tweetText["'])[^>]*>([\s\S]*?)<\/\1>/i);
-                      if (alt) tweetBody = alt[2];
-                    }
-                    const excerpt = tweetBody ? clean(tweetBody) : "";
-                    const timeMatch = itemHtml.match(/<time[^>]*datetime=["']([^"']+)["']/i);
-                    const publishedAt = timeMatch ? timeMatch[1] : null;
-                    if (excerpt.length < 20 || /Tweets \d+ Following|Followers \d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt)) continue;
-                    result.items.push({
-                      category: "Tracked X account posts",
-                      source: source.name,
-                      title: source.name + " 原帖 " + postId,
-                      authorHandle: source.handle,
-                      authorName: source.name,
-                      publishedAt,
-                      excerpt,
-                      fullText: excerpt,
-                      bodyLength: excerpt.length,
-                      bodyExtracted: true,
-                      url: directUrl,
-                      mirrorUrl,
-                      verifiedPostId: postId
-                    });
-                    seenSocialPostIds.add(postId);
-                    collectedForAccount++;
-                    if (collectedForAccount >= 5) break;
-                  }
-                  if (collectedForAccount > 0) {
-                  htmlDiagnostic += "; inspected=" + inspectedLinks + "; containers=" + foundTweetContainers + "; bodies>=20=" + foundTweetBodies + "; samples=" + JSON.stringify(bodyLengthSamples);
-                    result.sourceNotes.push(source.name + ": HTML fallback 正文采集成功，来源 " + mirrorUrl);
-                  }
-                } catch (e) {
-                  htmlDiagnostic = htmlDiagnostic + "; HTML error=" + String(e.message || e).slice(0, 120);
-                }
-              }
-
-              if (collectedForAccount === 0) {
-                result.sourceNotes.push(source.name + " (@" + source.handle + "): no verified body; RSS diagnostics: " + rssErrors.join(" || ") + "; HTML diagnostics: " + htmlDiagnostic + "; zero does not mean no posts");
+                result.sourceNotes.push(q.label + ": HTTP OK, entries=" + entries.length + ", relevant=" + count);
+              } catch(e) {
+                result.sourceNotes.push(q.label + ": unavailable — " + String(e.message || e).slice(0,120));
               }
             }
-
-          const socialPosts = result.items.filter(item => item.category === "Tracked X account posts");
+            result.items.sort((a,b) => (b.priority?.rank||0)-(a.priority?.rank||0) ||
+              (new Date(b.publishedAt||0)-new Date(a.publishedAt||0)));
             result.collectionSummary = {
-              trackedPostCount: socialPosts.length,
-              postsWithFullText: socialPosts.filter(item => item.bodyExtracted === true && item.fullText).length,
-              postsMissingPublishedAt: socialPosts.filter(item => !item.publishedAt).length,
-              trackedAccountCount: sources.length,
-              trackedAccounts: sources.map(x => "@" + x.handle),
-              note: "Only successfully extracted post bodies from the two approved accounts are archived. A zero count means no verifiable post body was collected; it does not mean no new posts exist."
+              sourceCount:queries.length, collectedCount:result.items.length,
+              platforms:[...new Set(result.items.map(x=>x.platform))],
+              priorityOrder:"重大消息 > 当天消息 > 近7天消息",
+              note:"覆盖可访问的公开 X 搜索镜像、Reddit 搜索 RSS 与 Google News 索引；不是所有平台/私密群组的完整抓取。RSS/API 不可用会在 sourceNotes 标明。重大级别仅作关键词初筛，必须核验原文后再判断事实。"
             };
-            fs.writeFileSync("pprgb-social-news.json", JSON.stringify(result, null, 2));
-            console.log(JSON.stringify({
-              collectedAt: result.collectedAt,
-              collectionSummary: result.collectionSummary,
-              sourceNotes: result.sourceNotes
-            }, null, 2));
+            fs.writeFileSync("pprgb-social-news.json",JSON.stringify(result,null,2));
+            console.log(JSON.stringify({collectionSummary:result.collectionSummary,sourceNotes:result.sourceNotes},null,2));
           }
-
-          main().catch(e => {
-            console.error("News collection failed:", e.message || e);
-            fs.writeFileSync("pprgb-social-news.json", JSON.stringify({
-              collectedAt: new Date().toISOString(), items: [], sourceNotes: ["Collector failed: " + String(e.message || e)]
-            }, null, 2));
+          main().catch(e=>{
+            result.sourceNotes.push("Cross-platform collector failed: "+String(e.message||e));
+            fs.writeFileSync("pprgb-social-news.json",JSON.stringify(result,null,2));
+            console.error(e.message||e);
           });
           NODE
 
@@ -640,7 +469,7 @@ jobs:
           if (!fs.existsSync(file)) throw new Error("Social archive file is missing.");
           const data = JSON.parse(fs.readFileSync(file, "utf8"));
           if (!Array.isArray(data.items)) throw new Error("Social archive has no items array.");
-          const posts = data.items.filter(x => x.category === "Tracked X account posts");
+          const posts = data.items.filter(x => x.category === "Social & public posts");
           const full = posts.filter(x => x.bodyExtracted === true && typeof x.fullText === "string" && x.fullText.length >= 20);
           const missing = posts.length - full.length;
           console.log(JSON.stringify({
@@ -652,7 +481,7 @@ jobs:
             sourceNotes: data.sourceNotes || []
           }, null, 2));
           if (missing > 0) console.warn("Some tracked-account post records do not contain a verified full body.");
-          if (posts.length === 0) console.warn("No verifiable post body from the two tracked accounts was collected in this run.");
+          if (posts.length === 0) console.warn("No verifiable cross-platform post body was collected in this run.");
           NODE
 
       - name: Upload PPRGB snapshot
@@ -749,20 +578,20 @@ jobs:
               "原文：" + x.url
             ]),
             "",
-            "【两个指定账号的近期推文精选】",
+            "【全平台重点消息（重大＞当天＞近期）】",
             ...(() => {
               // Do not require a post to be published today. Include recent, analysis-relevant
               // posts from either approved account; missing timestamps are shown as unknown,
               // never used to discard otherwise verifiable post text.
               const posts = (socialNews.items || [])
-                .filter(x => x.category === "Tracked X account posts" && x.bodyExtracted === true && String(x.fullText || x.excerpt || "").trim().length >= 20)
-                .slice(0, 4);
-              if (!posts.length) return ["• 本次未能可靠提取两个指定账号的推文正文；不把采集失败解释为账号没有发帖。"];
+                .filter(x => x.category === "Social & public posts" && x.bodyExtracted === true && String(x.fullText || x.excerpt || "").trim().length >= 20 && (x.priority?.rank || 0) > 0)
+                .slice(0, 5);
+              if (!posts.length) return ["• 本次未能从可访问的公开跨平台来源提取有效正文；不把采集失败解释为没有相关消息。"];
               return posts.flatMap((x, i) => [
-                "• " + (i + 1) + ". @" + (x.authorHandle || "unknown") + (x.publishedAt ? "｜发布时间：" + x.publishedAt : "｜发布时间：未取得（不影响纳入分析）"),
+                "• " + (i + 1) + ". [" + (x.priority?.major ? "重大消息" : x.priority?.today ? "当天消息" : "近期消息") + "] " + (x.platform || "公开来源") + "｜" + (x.source || "来源未标明") + (x.publishedAt ? "｜发布时间：" + x.publishedAt : "｜发布时间：未取得"),
                 ...summarizeSocialPost(x).map(line => "  " + line),
                 "  内容摘录：" + String(x.fullText || x.excerpt || "").slice(0, 180),
-                "  原帖：" + (x.url || "链接未取得")
+                "  原文：" + (x.url || "链接未取得")
               ]);
             })(),
             "",
@@ -818,7 +647,7 @@ jobs:
               const paginationOK = snapshot.market?.paginationComplete === true;
               const avg = paginationOK && exit && Number.isFinite(Number(exit.averagePrice)) ? Number(exit.averagePrice) : null;
               const socialText = (socialNews.items || [])
-                .filter(x => x.category === "Tracked X account posts")
+                .filter(x => x.category === "Social & public posts")
                 .map(x => String(x.fullText || x.excerpt || ""))
                 .join(" ");
               const riskPattern = /(延期|推迟|取消|暂停|停止开发|迁移失败|漏洞|被盗|攻击|exploit|hacked|security incident|postponed|delayed|cancelled|suspended)/i;
@@ -835,8 +664,8 @@ jobs:
                       ? "• 今日判断：中性偏谨慎，模拟退出均价已触及 550 sat 风险检查线。"
                       : "• 今日判断：中性偏谨慎；当前订单簿快照尚能提供持仓退出参考，但挂单不是成交，项目关键交付仍需验证。");
               rows.push(riskHit
-                ? "• 重大消息提醒：指定账号近期正文命中延期、暂停或安全风险相关关键词；这只是待核实线索，请优先打开原帖确认具体事项，不自动视为已发生事故。"
-                : "• 重大风险筛查：本次指定账号采集内容未命中已配置的延期、暂停或安全事故关键词；不代表不存在未采集风险。");
+                ? "• 重大消息提醒：跨平台正文命中延期、暂停或安全风险相关关键词；这只是待核实线索，请优先打开原文确认具体事项，不自动视为已发生事故。"
+                : "• 重大风险筛查：本次可访问跨平台来源未命中已配置的延期、暂停或安全事故关键词；不代表不存在未采集风险。");
               rows.push(mainnetEvidence
                 ? "• 交付核验：推文出现主网/Gateway 上线相关表述，仍需独立验证可用性、交易记录及官方技术公告，不能仅凭文字认定交付完成。"
                 : "• 交付核验：本次采集内容未提供足以确认 RGB 主网 Gateway 已正式交付的证据；测试网和开发预告不等于主网可用。");
@@ -853,7 +682,7 @@ jobs:
               return rows;
             })(),
             "",
-            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。社交推文不要求必须为当天发布，优先纳入近期且对项目进度、产品、迁移和风险判断有价值的已核验内容；发布时间缺失会注明，不会因此自动丢弃。原帖链接随内容展示。"
+            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。推文与公开消息按重大消息＞当天消息＞近7天近期消息排序；优先当天内容，重大消息可跨越当天窗口纳入。覆盖范围受公开索引和平台访问限制，不代表互联网所有平台均已完整抓取；每条消息附原文链接，关键词预警须人工核验。"
           ];
           const fullMessage = lines.join("\n");
           const finalSectionStart = fullMessage.indexOf("【我的独立分析与持仓建议】");

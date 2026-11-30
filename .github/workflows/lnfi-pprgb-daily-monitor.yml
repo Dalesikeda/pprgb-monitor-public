@@ -403,7 +403,7 @@ jobs:
             const open = openRe.exec(html);
             if (!open) return "";
             const tag = open[1];
-            const tokenRe = new RegExp("</?" + tag + "\b[^>]*>", "ig");
+            const tokenRe = new RegExp("</?" + tag + "\\b[^>]*>", "ig");
             tokenRe.lastIndex = open.index + open[0].length;
             let depth = 1;
             let token;
@@ -625,13 +625,15 @@ jobs:
             ]),
             "",
             "【PPRGB 推文精选】",
-            ...(socialNews.items || []).filter(x => x.category === "PPRGB social posts").slice(0, 3).flatMap(x => [
-              "• " + x.title,
-              ...summarizeSocialPost(x).map(line => "重点：" + line),
-              "原文摘录：" + (x.excerpt || "").slice(0, 260),
-              "打开 X 原帖：" + x.url
-            ]),
-            ...(socialNews.sourceNotes || []).map(x => "采集说明：" + x),
+            ...(() => {
+              const posts = (socialNews.items || []).filter(x => x.category === "PPRGB social posts").slice(0, 3);
+              if (!posts.length) return ["• 本次未取得可可靠核验的 PPRGB 新推文正文；不根据推文 ID 猜测内容。"];
+              return posts.flatMap((x, i) => [
+                "• 项目动态 " + (i + 1) + "：",
+                ...summarizeSocialPost(x).map(line => "  " + line),
+                "  内容摘录：" + (x.excerpt || "").slice(0, 220)
+              ]);
+            })(),
             "",
             "【自动分析与持仓判断】",
             ...(() => {
@@ -676,7 +678,7 @@ jobs:
               return rows;
             })(),
             "",
-            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。X 原帖链接只有在取得可核验推文 ID 时才生成；若镜像不可用，会明确说明，不会伪造链接。"
+            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。社交内容只报告已取得并核验正文的内容，不展示推文链接或抓取诊断。"
           ];
           const message = lines.join("\n").slice(0, 3900);
 

@@ -1,0 +1,35 @@
+name: Telegram Bot Connection Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-telegram:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required secret
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
+            echo "::error::Missing TELEGRAM_BOT_TOKEN repository secret."
+            exit 1
+          fi
+
+      - name: Send test message to the latest chat that contacted the bot
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          UPDATES="$(curl --fail --silent --show-error "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates")"
+          CHAT_ID="$(printf '%s' "$UPDATES" | jq -r '[.result[] | select(.message.chat.id != null) | .message.chat.id] | last // empty')"
+          if [ -z "$CHAT_ID" ]; then
+            echo "::error::No incoming chat found. Open your bot in Telegram and send /start or another message, then rerun."
+            exit 1
+          fi
+          RESPONSE="$(curl --fail --silent --show-error -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" -d "chat_id=${CHAT_ID}" --data-urlencode "text=连接测试成功：Telegram Bot 已能向你发送消息。")"
+          printf '%s' "$RESPONSE" | jq -e '.ok == true' >/dev/null
+          echo "Telegram test message sent successfully."

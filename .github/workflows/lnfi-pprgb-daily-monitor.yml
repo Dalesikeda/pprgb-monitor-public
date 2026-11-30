@@ -493,7 +493,8 @@ jobs:
               for (const feedUrl of feedCandidates) {
                 try {
                   const xml = await get(feedUrl);
-                  const itemCount = [...xml.matchAll(/<(item|entry)\\b[^>]*>/gi)].length;
+                  const itemCount = [...xml.matchAll(/<(item|entry)\b[^>]*>/gi)].length;
+                  const tagPreview = [...xml.matchAll(/<([a-zA-Z][\w:.-]*)\b/g)].slice(0, 18).map(m => m[1]).join(",");
                   const posts = parseRss(xml, source, feedUrl);
                   rssErrors.push(feedUrl + " HTTP OK; chars=" + xml.length + "; entries=" + itemCount + "; parsed=" + posts.length);
                   for (const post of posts) {
@@ -534,6 +535,10 @@ jobs:
                   }).filter(Boolean);
                   htmlDiagnostic = mirrorUrl + " HTTP OK; chars=" + html.length + "; statusLinks=" + statusLinks.length;
                   const seenPosts = new Set();
+                  let inspectedLinks = 0;
+                  let foundTweetContainers = 0;
+                  let foundTweetBodies = 0;
+                  const bodyLengthSamples = [];
                   for (const post of statusLinks) {
                     const postId = post.postId;
                     if (seenPosts.has(postId) || seenSocialPostIds.has(postId)) continue;
@@ -555,7 +560,11 @@ jobs:
                       const ids = [...local.matchAll(/\/status\/([0-9]{10,})/g)].map(m => m[1]);
                       if (ids.length === 1 && ids[0] === postId) itemHtml = local;
                     }
+                    inspectedLinks++;
+                    if (itemHtml) foundTweetContainers++;
                     let tweetBody = itemHtml ? extractTweetContent(itemHtml) : "";
+                    if (tweetBody.length >= 20) foundTweetBodies++;
+                    if (bodyLengthSamples.length < 8) bodyLengthSamples.push({ id: postId, container: !!itemHtml, bodyLength: tweetBody.length, hasTweetContentClass: /tweet-content/i.test(itemHtml) });
                     if (!tweetBody && itemHtml) {
                       const alt = itemHtml.match(/<(div|p)[^>]*(?:class=["'][^"']*(?:tweet-text|post-content|tweet-body)["']|data-testid=["']tweetText["'])[^>]*>([\s\S]*?)<\/\1>/i);
                       if (alt) tweetBody = alt[2];
@@ -584,6 +593,7 @@ jobs:
                     if (collectedForAccount >= 5) break;
                   }
                   if (collectedForAccount > 0) {
+                  htmlDiagnostic += "; inspected=" + inspectedLinks + "; containers=" + foundTweetContainers + "; bodies>=20=" + foundTweetBodies + "; samples=" + JSON.stringify(bodyLengthSamples);
                     result.sourceNotes.push(source.name + ": HTML fallback 正文采集成功，来源 " + mirrorUrl);
                   }
                 } catch (e) {

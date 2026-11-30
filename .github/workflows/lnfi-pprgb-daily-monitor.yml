@@ -654,14 +654,20 @@ jobs:
               "原文：" + x.url
             ]),
             "",
-            "【PPRGB 推文精选】",
+            "【两个指定账号的近期推文精选】",
             ...(() => {
-              const posts = (socialNews.items || []).filter(x => x.category === "PPRGB social posts").slice(0, 3);
-              if (!posts.length) return ["• 本次未取得可可靠核验的 PPRGB 新推文正文；不根据推文 ID 猜测内容。"];
+              // Do not require a post to be published today. Include recent, analysis-relevant
+              // posts from either approved account; missing timestamps are shown as unknown,
+              // never used to discard otherwise verifiable post text.
+              const posts = (socialNews.items || [])
+                .filter(x => x.category === "Tracked X account posts" && x.bodyExtracted === true && String(x.fullText || x.excerpt || "").trim().length >= 20)
+                .slice(0, 6);
+              if (!posts.length) return ["• 本次未能可靠提取两个指定账号的推文正文；不把采集失败解释为账号没有发帖。"];
               return posts.flatMap((x, i) => [
-                "• 项目动态 " + (i + 1) + "：",
+                "• " + (i + 1) + ". @" + (x.authorHandle || "unknown") + (x.publishedAt ? "｜发布时间：" + x.publishedAt : "｜发布时间：未取得（不影响纳入分析）"),
                 ...summarizeSocialPost(x).map(line => "  " + line),
-                "  内容摘录：" + (x.excerpt || "").slice(0, 220)
+                "  内容摘录：" + String(x.fullText || x.excerpt || "").slice(0, 260),
+                "  原帖：" + (x.url || "链接未取得")
               ]);
             })(),
             "",
@@ -708,7 +714,7 @@ jobs:
               return rows;
             })(),
             "",
-            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。社交内容只报告已取得并核验正文的内容，不展示推文链接或抓取诊断。"
+            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。社交推文不要求必须为当天发布，优先纳入近期且对项目进度、产品、迁移和风险判断有价值的已核验内容；发布时间缺失会注明，不会因此自动丢弃。原帖链接随内容展示。"
           ];
           const message = lines.join("\n").slice(0, 3900);
 

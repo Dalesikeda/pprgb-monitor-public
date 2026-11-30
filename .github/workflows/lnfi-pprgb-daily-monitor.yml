@@ -519,7 +519,8 @@ jobs:
               trackedPostCount: socialPosts.length,
               postsWithFullText: socialPosts.filter(item => item.bodyExtracted === true && item.fullText).length,
               postsMissingPublishedAt: socialPosts.filter(item => !item.publishedAt).length,
-              trackedAccountCount: sources.length,\n              trackedAccounts: sources.map(x => "@" + x.handle),
+              trackedAccountCount: sources.length,
+              trackedAccounts: sources.map(x => "@" + x.handle),
               note: "Only successfully extracted post bodies from the five approved accounts are archived. A zero count means no verifiable post body was collected; it does not mean no new posts exist."
             };
             fs.writeFileSync("pprgb-social-news.json", JSON.stringify(result, null, 2));

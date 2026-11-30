@@ -378,3 +378,96 @@ jobs:
             pprgb-snapshot.json
             pprgb-orders.json
           retention-days: 30
+
+      - name: Send PPRGB daily summary to Telegram
+        if: success()
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
+            echo "::error::Missing TELEGRAM_BOT_TOKEN repository secret."
+            exit 1
+          fi
+          node <<'NODE'
+          const fs = require("node:fs");
+          const snapshot = JSON.parse(fs.readFileSync("pprgb-snapshot.json", "utf8"));
+          const token = process.env.TELEGRAM_BOT_TOKEN;
+
+          const fmt = (v, digits = 2) =>
+            v === null || v === undefined || !Number.isFinite(Number(v))
+              ? "暂无可靠数据"
+              : Number(v).toLocaleString("en-US", { maximumFractionDigits: digits });
+          const bid = snapshot.market?.bestBid;
+          const ask = snapshot.market?.bestAsk;
+          const exit = snapshot.market?.simulatedExit;
+          const paginationOK = snapshot.market?.paginationComplete === true;
+          const historyRows = snapshot.tradeHistory?.totalRowsAcrossAttempts || 0;
+          const generatedAt = snapshot.generatedAt || new Date().toISOString();
+
+          const lines = [
+            "📊 PPRGB 每日监控",
+            "生成时间（UTC）：" + generatedAt,
+            "资产身份：Lnfi 资产列表精确 ID 匹配",
+            "持仓：775 枚｜成本均价：630 sat｜总成本：488,250 sat",
+            "",
+            "【订单簿快照】",
+            "最高买价： " + (bid ? fmt(bid.price) + " sat" : "暂无可靠数据"),
+            "最低卖价： " + (ask ? fmt(ask.price) + " sat" : "暂无可靠数据"),
+            "价差： " + fmt(snapshot.market?.spreadSats) + " sat",
+            "买盘剩余挂单量： " + fmt(snapshot.market?.buyDepth?.totalRemainingTokens) + " 枚",
+            "",
+            "【775 枚卖出模拟】",
+            paginationOK && exit
+              ? "按当前买盘模拟成交：" + fmt(exit.filledTokens, 0) + " 枚；未覆盖：" + fmt(exit.unfilledTokens, 0) + " 枚"
+              : "未提供卖出估值：订单簿分页不完整或数据不可用",
+            paginationOK && exit && exit.grossSats !== null
+              ? "模拟毛收入：" + fmt(exit.grossSats, 0) + " sat；模拟均价：" + fmt(exit.averagePrice) + " sat"
+              : "模拟毛收入：暂无可靠数据",
+            "",
+            "【真实成交记录】",
+            historyRows > 0
+              ? "API 历史接口返回 " + historyRows + " 条记录；尚未自动认定为真实成交。"
+              : "本次测试接口未返回可确认的成交记录；不能据此断言没有成交。",
+            "",
+            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算，挂单可能随时变化。"
+          ];
+          const message = lines.join("\n").slice(0, 3900);
+
+          async function telegram(method, body) {
+            const response = await fetch("https://api.telegram.org/bot" + token + "/" + method, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(20000)
+            });
+            const data = await response.json();
+            if (!response.ok || data.ok !== true) {
+              throw new Error("Telegram " + method + " failed: " + (data.description || response.status));
+            }
+            return data.result;
+          }
+
+          async function main() {
+            const updates = await telegram("getUpdates", { limit: 100 });
+            const incoming = (updates || [])
+              .filter((u) => u.message?.chat?.id !== undefined)
+              .sort((a, b) => a.update_id - b.update_id);
+            if (!incoming.length) {
+              throw new Error("No Telegram chat found. Send a message to the bot first.");
+            }
+            const chatId = incoming[incoming.length - 1].message.chat.id;
+            await telegram("sendMessage", {
+              chat_id: chatId,
+              text: message,
+              disable_web_page_preview: true
+            });
+            console.log("PPRGB daily summary sent to Telegram.");
+          }
+
+          main().catch((error) => {
+            console.error(error.message || error);
+            process.exitCode = 1;
+          });
+          NODE

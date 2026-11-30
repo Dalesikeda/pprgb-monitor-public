@@ -6,7 +6,7 @@ on:
     - cron: "0 23 * * *"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: pprgb-daily-monitor
@@ -568,6 +568,8 @@ jobs:
         shell: bash
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
           if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
@@ -776,21 +778,114 @@ jobs:
             return data.result;
           }
 
+          const statePath = "pprgb-telegram-pin-state.json";
+          const githubApi = "https://api.github.com/repos/" + process.env.GITHUB_REPOSITORY + "/contents/" + statePath;
+          async function readPinState() {
+            const response = await fetch(githubApi, {
+              headers: { authorization: "Bearer " + process.env.GITHUB_TOKEN, accept: "application/vnd.github+json" }
+            });
+            if (response.status === 404) return { state: {}, sha: null };
+            if (!response.ok) throw new Error("GitHub state read failed: HTTP " + response.status);
+            const file = await response.json();
+            return { state: JSON.parse(Buffer.from(file.content, "base64").toString("utf8")), sha: file.sha };
+          }
+          async function writePinState(state, sha) {
+            const payload = {
+              message: "Update Telegram pinned major-news state",
+              content: Buffer.from(JSON.stringify(state, null, 2) + "\\n").toString("base64")
+            };
+            if (sha) payload.sha = sha;
+            const response = await fetch(githubApi, {
+              method: "PUT",
+              headers: {
+                authorization: "Bearer " + process.env.GITHUB_TOKEN,
+                accept: "application/vnd.github+json",
+                "content-type": "application/json"
+              },
+              body: JSON.stringify(payload)
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error("GitHub state write failed: " + (data.message || response.status));
+          }
+
           async function main() {
             const updates = await telegram("getUpdates", { limit: 100 });
             const incoming = (updates || [])
               .filter((u) => u.message?.chat?.id !== undefined)
               .sort((a, b) => a.update_id - b.update_id);
-            if (!incoming.length) {
-              throw new Error("No Telegram chat found. Send a message to the bot first.");
-            }
-            const chatId = incoming[incoming.length - 1].message.chat.id;
+            const saved = await readPinState();
+            const chatId = saved.state.chatId || (incoming.length ? incoming[incoming.length - 1].message.chat.id : null);
+            if (!chatId) throw new Error("No Telegram chat found. Send a message to the bot first.");
+
             await telegram("sendMessage", {
               chat_id: chatId,
               text: message,
               disable_web_page_preview: true
             });
             console.log("PPRGB daily summary sent to Telegram.");
+
+            // Pin only a complete, link-backed major-news item. Keyword matches are leads,
+            // not proof; the pinned text explicitly tells the reader to verify the source.
+            const candidates = (socialNews.items || [])
+              .filter(x => x.priority?.major === true &&
+                x.bodyExtracted === true &&
+                String(x.fullText || x.excerpt || "").trim().length >= 30 &&
+                /^https?:\\/\\//i.test(String(x.url || "")))
+              .sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0));
+            const major = candidates[0];
+            let nextState = { ...saved.state, chatId, checkedAt: new Date().toISOString() };
+            if (major) {
+              const textBody = String(major.fullText || major.excerpt).replace(/\\s+/g, " ").trim();
+              const fingerprint = String(major.url || textBody).trim();
+              if (fingerprint !== saved.state.pinnedFingerprint) {
+                const pinText = [
+                  "📌 PPRGB 重大消息｜持续置顶",
+                  "来源：" + (major.source || major.platform || "公开来源"),
+                  "发布时间：" + (major.publishedAt || "未取得"),
+                  "",
+                  textBody.slice(0, 2200),
+                  "",
+                  "原文：" + major.url,
+                  "",
+                  "核验提示：此消息由关键词规则筛选，置顶代表重点跟踪，不代表所有事实已独立证实。出现下一条符合条件的重大消息时，本条将自动取消置顶。"
+                ].join("\\n");
+                const sent = await telegram("sendMessage", {
+                  chat_id: chatId,
+                  text: pinText,
+                  disable_web_page_preview: true
+                });
+                await telegram("pinChatMessage", {
+                  chat_id: chatId,
+                  message_id: sent.message_id,
+                  disable_notification: true
+                });
+                if (saved.state.pinnedMessageId) {
+                  try {
+                    await telegram("unpinChatMessage", {
+                      chat_id: saved.state.chatId || chatId,
+                      message_id: saved.state.pinnedMessageId
+                    });
+                  } catch (e) {
+                    console.warn("Previous major-news message could not be unpinned: " + (e.message || e));
+                  }
+                }
+                nextState = {
+                  chatId,
+                  pinnedChatId: chatId,
+                  pinnedMessageId: sent.message_id,
+                  pinnedFingerprint: fingerprint,
+                  pinnedUrl: major.url,
+                  pinnedAt: new Date().toISOString(),
+                  checkedAt: new Date().toISOString()
+                };
+                console.log("New major-news message pinned; previous pin cleared when permitted.");
+              } else {
+                console.log("No new major-news item; existing pinned message retained.");
+              }
+            } else {
+              console.log("No verifiable major-news candidate; existing pinned message retained.");
+            }
+            await writePinState(nextState, saved.sha);
           }
 
           main().catch((error) => {

@@ -382,8 +382,11 @@ jobs:
             { platform: "X", label: "X 全网搜索 RGB Bitcoin", url: "https://rsshub.app/twitter/keyword/RGB%20Bitcoin" },
             { platform: "Reddit", label: "Reddit 搜索 PPRGB", url: "https://www.reddit.com/search.rss?q=PPRGB&sort=new&t=week" },
             { platform: "Reddit", label: "Reddit 搜索 RGB protocol", url: "https://www.reddit.com/search.rss?q=%22RGB%20protocol%22&sort=new&t=week" },
-            { platform: "Google News", label: "新闻索引 PPRGB", url: "https://news.google.com/rss/search?q=PPRGB&hl=en-US&gl=US&ceid=US:en" },
-            { platform: "Google News", label: "新闻索引 RGB Bitcoin", url: "https://news.google.com/rss/search?q=%22RGB%20protocol%22%20Bitcoin&hl=en-US&gl=US&ceid=US:en" }
+            { platform: "Google News", label: "新闻索引 PPRGB（英文）", url: "https://news.google.com/rss/search?q=PPRGB%20when:7d&hl=en-US&gl=US&ceid=US:en" },
+            { platform: "Google News", label: "新闻索引 PPRGB（中文）", url: "https://news.google.com/rss/search?q=PPRGB%20when:7d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans" },
+            { platform: "Google News", label: "新闻索引 RGB Bitcoin", url: "https://news.google.com/rss/search?q=%22RGB%20protocol%22%20Bitcoin%20when:7d&hl=en-US&gl=US&ceid=US:en" },
+            { platform: "Google News", label: "新闻索引 Lnfi RGB Gateway", url: "https://news.google.com/rss/search?q=Lnfi%20RGB%20Gateway%20when:7d&hl=en-US&gl=US&ceid=US:en" },
+            { platform: "Reddit", label: "Reddit 搜索 PPRGB（备用入口）", url: "https://old.reddit.com/search.rss?q=PPRGB&sort=new&t=week" }
           ];
           const seen = new Set();
           const clean = s => String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1")
@@ -440,6 +443,74 @@ jobs:
                 result.sourceNotes.push(q.label + ": HTTP OK, entries=" + entries.length + ", relevant=" + count);
               } catch(e) {
                 result.sourceNotes.push(q.label + ": unavailable — " + String(e.message || e).slice(0,120));
+              }
+            }
+            // Public Bluesky search API: keyword search across public posts (no login).
+            const bskyQueries = ["PPRGB", "RGB Bitcoin", "Lnfi RGB"];
+            for (const term of bskyQueries) {
+              const label = "Bluesky 搜索 " + term;
+              try {
+                const endpoint = "https://api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=" +
+                  encodeURIComponent(term) + "&sort=latest&limit=100";
+                const res = await fetch(endpoint,{headers:{"user-agent":"Mozilla/5.0 PPRGBMonitor/4.0"},signal:AbortSignal.timeout(15000)});
+                if (!res.ok) throw new Error("HTTP " + res.status);
+                const data = await res.json();
+                let count = 0;
+                for (const post of (data.posts || [])) {
+                  const body = String(post.record?.text || "").trim();
+                  const handle = post.author?.handle || post.author?.did || "unknown";
+                  const uri = String(post.uri || "");
+                  const rkey = uri.split("/").pop();
+                  const url = rkey && handle !== "unknown" ? "https://bsky.app/profile/" + handle + "/post/" + rkey : null;
+                  const publishedAt = post.record?.createdAt || null;
+                  const fullText = body;
+                  if (fullText.length < 20 || !/pprgb|rgb|bitcoin|lnfi|lightning/i.test(fullText)) continue;
+                  const key = url || ("Bluesky|" + fullText.slice(0,120));
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  const priority = score(fullText,publishedAt,{label:term});
+                  result.items.push({
+                    category:"Social & public posts", platform:"Bluesky", source:label,
+                    title:"Bluesky @" + handle, authorHandle:handle, publishedAt,
+                    excerpt:fullText.slice(0,500), fullText, bodyExtracted:true, url,
+                    priority, engagement:{likes:post.likeCount||0,reposts:post.repostCount||0,replies:post.replyCount||0}
+                  });
+                  count++;
+                }
+                result.sourceNotes.push(label + ": HTTP OK, returned=" + (data.posts||[]).length + ", relevant=" + count);
+              } catch(e) {
+                result.sourceNotes.push(label + ": unavailable — " + String(e.message || e).slice(0,120));
+              }
+            }
+            // GitHub public issue/PR search catches developer-facing discussions, not social posts.
+            for (const term of ["PPRGB","RGB protocol Bitcoin"]) {
+              const label = "GitHub 公开议题搜索 " + term;
+              try {
+                const endpoint = "https://api.github.com/search/issues?q=" + encodeURIComponent(term) +
+                  "&sort=updated&order=desc&per_page=50";
+                const res = await fetch(endpoint,{headers:{"accept":"application/vnd.github+json","user-agent":"PPRGBMonitor/4.0"},signal:AbortSignal.timeout(15000)});
+                if (!res.ok) throw new Error("HTTP " + res.status);
+                const data = await res.json();
+                let count = 0;
+                for (const issue of (data.items || [])) {
+                  const fullText = [issue.title,issue.body].filter(Boolean).join(" — ").replace(/<[^>]+>/g," ");
+                  if (fullText.length < 20 || !/pprgb|rgb|bitcoin|lnfi/i.test(fullText)) continue;
+                  const key = issue.html_url || ("GitHub|" + fullText.slice(0,120));
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  const publishedAt = issue.updated_at || issue.created_at || null;
+                  const priority = score(fullText,publishedAt,{label:term});
+                  result.items.push({
+                    category:"Social & public posts", platform:"GitHub", source:label,
+                    title:issue.title || "GitHub issue", authorHandle:issue.user?.login || null,
+                    publishedAt, excerpt:fullText.slice(0,500), fullText, bodyExtracted:true,
+                    url:issue.html_url || null, priority
+                  });
+                  count++;
+                }
+                result.sourceNotes.push(label + ": HTTP OK, returned=" + (data.items||[]).length + ", relevant=" + count);
+              } catch(e) {
+                result.sourceNotes.push(label + ": unavailable — " + String(e.message || e).slice(0,120));
               }
             }
             result.items.sort((a,b) => (b.priority?.rank||0)-(a.priority?.rank||0) ||
@@ -507,14 +578,14 @@ jobs:
             result.items.sort((a,b) => (b.priority?.rank||0)-(a.priority?.rank||0) ||
               (new Date(b.publishedAt||0)-new Date(a.publishedAt||0)));
             result.collectionSummary = {
-              sourceCount:queries.length + xAccounts.length, collectedCount:result.items.length,
+              sourceCount:queries.length + xAccounts.length + bskyQueries.length + 2, collectedCount:result.items.length,
               platforms:[...new Set(result.items.map(x=>x.platform))],
               priorityOrder:"重大消息 > 当天消息 > 近7天消息",
               xSourceCount:2,
               xCollectedCount:result.items.filter(x=>x.platform==="X").length,
               xHealthy:result.items.some(x=>x.platform==="X" && x.bodyExtracted===true && x.verifiedPostId),
               xFeedChecks,
-              note:"X 优先读取两个指定账号的公开 RSS 镜像；关键词搜索、Reddit 与 Google News 独立统计。只有取得可核验推文 ID 和正文的记录才计入 X；新闻索引不冒充 X 原帖。重大级别仅作关键词初筛，必须核验原文后再判断事实。"
+              note:"覆盖公开可访问的 X 指定账号 RSS、X 关键词 RSS、Reddit RSS、Google News RSS、Bluesky 公开搜索 API、GitHub 公开议题搜索；各平台独立统计。Google News 是新闻索引，GitHub 是开发议题，不冒充社交平台原帖；访问失败会明确标注。重大级别仅作关键词初筛，必须核验原文后再判断事实。"
             };
             fs.writeFileSync("pprgb-social-news.json",JSON.stringify(result,null,2));
             console.log(JSON.stringify({collectionSummary:result.collectionSummary,sourceNotes:result.sourceNotes},null,2));

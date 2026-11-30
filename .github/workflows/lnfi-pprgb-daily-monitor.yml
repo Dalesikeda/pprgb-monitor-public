@@ -489,10 +489,13 @@ jobs:
                 "https://teapawt.org/" + source.handle + "/rss"
               ];
               let rssErrors = [];
+              let htmlDiagnostic = "HTML fallback not attempted";
               for (const feedUrl of feedCandidates) {
                 try {
                   const xml = await get(feedUrl);
+                  const itemCount = [...xml.matchAll(/<(item|entry)\\b[^>]*>/gi)].length;
                   const posts = parseRss(xml, source, feedUrl);
+                  rssErrors.push(feedUrl + " HTTP OK; chars=" + xml.length + "; entries=" + itemCount + "; parsed=" + posts.length);
                   for (const post of posts) {
                     if (seenSocialPostIds.has(post.verifiedPostId)) continue;
                     seenSocialPostIds.add(post.verifiedPostId);
@@ -504,7 +507,7 @@ jobs:
                     result.sourceNotes.push(source.name + ": RSS 正文采集成功，来源 " + feedUrl);
                     break;
                   }
-                  rssErrors.push(feedUrl + " returned no parseable post bodies");
+                  // Keep the per-feed parse counts in diagnostics even when no body was extracted.
                 } catch (e) {
                   rssErrors.push(feedUrl + ": " + String(e.message || e).slice(0, 100));
                 }
@@ -518,7 +521,8 @@ jobs:
                   let mirrorUrl = "https://teapawt.net/" + source.handle;
                   try {
                     html = await get(mirrorUrl);
-                  } catch {
+                  } catch (firstHtmlError) {
+                    htmlDiagnostic = mirrorUrl + " failed: " + String(firstHtmlError.message || firstHtmlError).slice(0, 120);
                     mirrorUrl = "https://teapaw.org/" + source.handle;
                     html = await get(mirrorUrl);
                   }
@@ -528,6 +532,7 @@ jobs:
                     const match = href.match(handlePattern);
                     return match ? { postId: match[1], href } : null;
                   }).filter(Boolean);
+                  htmlDiagnostic = mirrorUrl + " HTTP OK; chars=" + html.length + "; statusLinks=" + statusLinks.length;
                   const seenPosts = new Set();
                   for (const post of statusLinks) {
                     const postId = post.postId;
@@ -582,12 +587,12 @@ jobs:
                     result.sourceNotes.push(source.name + ": HTML fallback 正文采集成功，来源 " + mirrorUrl);
                   }
                 } catch (e) {
-                  result.sourceNotes.push(source.name + ": RSS 和 HTML 均不可用；RSS诊断=" + rssErrors.join(" | ") + "；HTML=" + String(e.message || e).slice(0, 120));
+                  htmlDiagnostic = htmlDiagnostic + "; HTML error=" + String(e.message || e).slice(0, 120);
                 }
               }
 
               if (collectedForAccount === 0) {
-                result.sourceNotes.push(source.name + " (@" + source.handle + "): RSS/HTML 均未取得可核验正文；本次不把空结果解释为账号没有发帖");
+                result.sourceNotes.push(source.name + " (@" + source.handle + "): no verified body; RSS diagnostics: " + rssErrors.join(" || ") + "; HTML diagnostics: " + htmlDiagnostic + "; zero does not mean no posts");
               }
             }
 

@@ -419,7 +419,7 @@ jobs:
                   }).filter(Boolean);
                   const seenPosts = new Set();
                   for (const match of statusLinks) {
-                    const postId = match[2];
+                    const postId = match;
                     if (seenPosts.has(postId)) continue;
                     seenPosts.add(postId);
                     const directUrl = "https://x.com/PPRGBthereal/status/" + postId;

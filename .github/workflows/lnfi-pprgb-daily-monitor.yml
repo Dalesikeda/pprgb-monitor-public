@@ -457,7 +457,7 @@ jobs:
                   if (seen.has(key)) continue;
                   seen.add(key);
                   const priority = score(fullText,publishedAt,q);
-                  const statusMatch = String(url || "").match(/(?:x\\.com|twitter\\.com)\\/[^/]+\\/status\\/(\\d+)/i);
+                  const statusMatch = String(url || "").match(/(?:x\.com|twitter\.com)\/[^/]+\/status\/(\d+)/i);
                   result.items.push({
                     category:"Social & public posts", platform:q.platform, source:q.label,
                     title:title || q.label, authorHandle:null, publishedAt:publishedAt || null,

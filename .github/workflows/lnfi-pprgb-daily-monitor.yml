@@ -439,9 +439,9 @@ jobs:
             }
 
             function tagValue(block, tag) {
-              const re = new RegExp("<(?:[\w.-]+:)?" + tag + "\b[^>]*>([\s\S]*?)</(?:[\w.-]+:)?" + tag + "\s*>", "i");
-              const match = block.match(re);
-              return match ? match[1] : "";
+              const tags = [...block.matchAll(/<(?:[\w.-]+:)?([\w.-]+)\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?([\w.-]+)\s*>/gi)];
+              const match = tags.find(m => m[1].toLowerCase() === tag.toLowerCase() && m[3].toLowerCase() === tag.toLowerCase());
+              return match ? match[2] : "";
             }
 
             function parseRss(xml, source, feedUrl) {

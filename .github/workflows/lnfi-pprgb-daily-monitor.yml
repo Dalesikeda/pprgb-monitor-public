@@ -434,7 +434,7 @@ jobs:
                     const itemHtml = itemStart >= 0
                       ? html.slice(itemStart, nextItem > itemStart ? nextItem : Math.min(html.length, itemStart + 12000))
                       : "";
-                    const contentMatch = itemHtml.match(/<div[^>]*class=["'][^"']*tweet-content[^"']*["'][^>]*>([\\s\\S]*?)<\\/div>/i);
+                    const contentMatch = itemHtml.match(/<div[^>]*class=["'][^"']*tweet-content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
                     const excerpt = contentMatch ? clean(contentMatch[1]) : "";
                     const hasRealPostText = excerpt.length >= 20 &&
                       !/Tweets \d+ Following|Followers \d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);

@@ -1,6 +1,8 @@
 name: Lnfi PPRGB daily monitor (read-only)
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: "0 2 * * *"
@@ -28,8 +30,8 @@ jobs:
 
           const base = process.env.API_BASE;
           const HOLDINGS = 775;
-          const COST_PER_TOKEN = 630;
-          const TOTAL_COST = HOLDINGS * COST_PER_TOKEN;
+          const COST_PER_TOKEN = 648.99;
+          const TOTAL_COST = 502969.27;
           const PAGE_SIZE = 50;
           const MAX_PAGES = 20;
           const EXPECTED_TOKEN_ID = "rgb:vV9WSkxd-T6AaiFh-BmsNZ_L-0w0GFG3-PAkPCxa-XcwJcPU";
@@ -727,7 +729,7 @@ jobs:
             "📊 PPRGB 每日监控",
             "生成时间（北京时间）：" + beijingTime(generatedAt),
             "资产身份：Lnfi 资产列表精确 ID 匹配",
-            "持仓：775 枚｜成本均价：630 sat｜总成本：488,250 sat",
+            "持仓：775 枚｜成本均价：" + fmt(COST_PER_TOKEN) + " sat｜总成本：" + fmt(TOTAL_COST, 2) + " sat",
             "",
             "【订单簿快照】",
             "最高买价： " + (bid ? fmt(bid.price) + " sat" : "暂无可靠数据"),
@@ -773,7 +775,7 @@ jobs:
             "",
             "【自动分析与持仓判断】",
             ...(() => {
-              const cost = 488250;
+              const cost = TOTAL_COST;
               const held = 775;
               const gross = paginationOK && exit && Number.isFinite(Number(exit.grossSats)) ? Number(exit.grossSats) : null;
               const avg = paginationOK && exit && Number.isFinite(Number(exit.averagePrice)) ? Number(exit.averagePrice) : null;
@@ -790,8 +792,8 @@ jobs:
                 ? "• 持仓浮动：无法计算，卖出模拟数据不完整。"
                 : "• 按模拟毛收入估算，较成本 " + (pnl >= 0 ? "盈利 " : "亏损 ") + fmt(Math.abs(pnl), 0) + " sat（" + fmt(Math.abs(pnlPct), 2) + "%）；这是未扣费的订单簿模拟，不是已实现盈亏。");
               rows.push(avg === null
-                ? "• 模拟均价不可用，无法判断当前可执行报价相对 630 sat 成本的位置。"
-                : "• 模拟均价 " + fmt(avg) + " sat，较买入均价 630 sat " + (avg >= 630 ? "高 " : "低 ") + fmt(Math.abs(avg - 630)) + " sat。");
+                ? "• 模拟均价不可用，无法判断当前可执行报价相对 " + fmt(COST_PER_TOKEN) + " sat 成本的位置。"
+                : "• 模拟均价 " + fmt(avg) + " sat，较买入均价 " + fmt(COST_PER_TOKEN) + " sat " + (avg >= COST_PER_TOKEN ? "高 " : "低 ") + fmt(Math.abs(avg - COST_PER_TOKEN)) + " sat。");
               rows.push(spreadPct === null
                 ? "• 买卖价差比例不可用。"
                 : "• 买卖价差约 " + fmt(spreadPct, 2) + "%；价差越大，立即买卖的隐含成本越高。");
@@ -818,7 +820,7 @@ jobs:
             "【我的独立分析与持仓建议】",
             ...(() => {
               const held = 775;
-              const cost = 488250;
+              const cost = TOTAL_COST;
               const exit = snapshot.market?.simulatedExit;
               const paginationOK = snapshot.market?.paginationComplete === true;
               const avg = paginationOK && exit && Number.isFinite(Number(exit.averagePrice)) ? Number(exit.averagePrice) : null;
@@ -852,7 +854,7 @@ jobs:
                   : avg !== null && avg <= 550
                     ? "• 持仓建议：保持持有观察但提高警惕，暂不追加资金；若基本面恶化，即使未触及更低价格也应重新评估。"
                     : "• 持仓建议：在现有证据下继续持有观察，暂不因单日波动卖出，也不建议追加资金；长期逻辑仍取决于产品落地和真实用户需求。");
-              rows.push("• 持仓参考：775 枚｜成本 630 sat/枚｜总成本 488,250 sat；以上模拟退出价为未扣费快照估算，不是已实现盈亏。");
+              rows.push("• 持仓参考：775 枚｜成本 " + fmt(COST_PER_TOKEN) + " sat/枚｜总成本 " + fmt(TOTAL_COST, 2) + " sat；以上模拟退出价为未扣费快照估算，不是已实现盈亏。");
               rows.push("• 接下来三个重点信号：① Lnfi→RGB Gateway 是否有可复现的主网实测；② P2P 市场是否从 Signet 测试走向稳定公开可用；③ PPRGB 是否公布可核验的原生 RGB 合约/迁移方案，并出现持续真实成交。");
               rows.push("• 最终结论：当前建议以观察和验证为主；若价格触及 550/500/450 sat 复查线，或出现关键延期、资产身份异常、流动性骤降，将提前重新评估，不把阈值当作自动交易指令。");
               return rows;

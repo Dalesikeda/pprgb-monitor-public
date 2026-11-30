@@ -412,16 +412,28 @@ jobs:
                 const html = await get(source.url);
                 if (source.name === "PPRGB X profile mirror (third-party)") {
                   const text = clean(html);
-                  const start = text.indexOf("@PPRGBthereal");
-                  const excerpt = start >= 0 ? text.slice(start, start + 5200) : text.slice(0, 5200);
-                  result.items.push({
-                    category: "PPRGB social posts",
-                    source: source.name,
-                    title: "PPRGB @PPRGBthereal recent posts (third-party mirror)",
-                    excerpt,
-                    url: "https://x.com/PPRGBthereal",
-                    mirrorUrl: source.url
-                  });
+                  const statusLinks = [...html.matchAll(/href=["']([^"']*PPRGBthereal\\/status\\/([0-9]{10,}))[^"']*["']/gi)];
+                  const seenPosts = new Set();
+                  for (const match of statusLinks) {
+                    const postId = match[2];
+                    if (seenPosts.has(postId)) continue;
+                    seenPosts.add(postId);
+                    const directUrl = "https://x.com/PPRGBthereal/status/" + postId;
+                    const pos = html.indexOf(match[0]);
+                    const snippet = clean(html.slice(Math.max(0, pos - 900), Math.min(html.length, pos + 1800))).slice(0, 900);
+                    result.items.push({
+                      category: "PPRGB social posts",
+                      source: source.name,
+                      title: "PPRGB 原帖 " + postId,
+                      excerpt: snippet,
+                      url: directUrl,
+                      mirrorUrl: source.url
+                    });
+                    if (seenPosts.size >= 3) break;
+                  }
+                  if (!seenPosts.size) {
+                    result.sourceNotes.push("PPRGB X 镜像未返回可核验的单条推文链接；本次不伪造推文 URL");
+                  }
                 } else {
                   const links = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
                   const seen = new Set();
@@ -524,23 +536,64 @@ jobs:
               ? "API 历史接口返回 " + historyRows + " 条记录；尚未自动认定为真实成交。"
               : "本次测试接口未返回可确认的成交记录；不能据此断言没有成交。",
             "",
-            "",
             "【RGB 新闻热点与官方动态】",
             ...(socialNews.items || []).filter(x => x.category === "RGB ecosystem news").slice(0, 3).flatMap(x => [
               "• " + x.title,
-              x.url
+              "原文：" + x.url
             ]),
             "",
-            "【PPRGB 推文与社区动态】",
-            ...(socialNews.items || []).filter(x => x.category === "PPRGB social posts").slice(0, 1).flatMap(x => [
-              x.title,
-              (x.excerpt || "").slice(0, 1100),
-              "原账号：" + x.url,
-              "镜像来源：" + x.mirrorUrl
+            "【PPRGB 推文精选】",
+            ...(socialNews.items || []).filter(x => x.category === "PPRGB social posts").slice(0, 3).flatMap(x => [
+              "• " + x.title,
+              (x.excerpt || "").slice(0, 650),
+              "打开 X 原帖：" + x.url
             ]),
             ...(socialNews.sourceNotes || []).map(x => "采集说明：" + x),
             "",
-            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。社交内容来自公开页面，X 镜像为第三方来源，采集失败时不会编造内容。"
+            "【自动分析与持仓判断】",
+            ...(() => {
+              const cost = 488250;
+              const held = 775;
+              const gross = paginationOK && exit && Number.isFinite(Number(exit.grossSats)) ? Number(exit.grossSats) : null;
+              const avg = paginationOK && exit && Number.isFinite(Number(exit.averagePrice)) ? Number(exit.averagePrice) : null;
+              const bidPrice = Number(bid?.price);
+              const askPrice = Number(ask?.price);
+              const spread = Number(snapshot.market?.spreadSats);
+              const depth = Number(snapshot.market?.buyDepth?.totalRemainingTokens);
+              const pnl = gross === null ? null : gross - cost;
+              const pnlPct = pnl === null ? null : pnl / cost * 100;
+              const mid = Number.isFinite(bidPrice) && Number.isFinite(askPrice) ? (bidPrice + askPrice) / 2 : null;
+              const spreadPct = mid && Number.isFinite(spread) ? spread / mid * 100 : null;
+              const rows = [];
+              rows.push(gross === null
+                ? "• 持仓浮动：无法计算，卖出模拟数据不完整。"
+                : "• 按模拟毛收入估算，较成本 " + (pnl >= 0 ? "盈利 " : "亏损 ") + fmt(Math.abs(pnl), 0) + " sat（" + fmt(Math.abs(pnlPct), 2) + "%）；这是未扣费的订单簿模拟，不是已实现盈亏。");
+              rows.push(avg === null
+                ? "• 模拟均价不可用，无法判断当前可执行报价相对 630 sat 成本的位置。"
+                : "• 模拟均价 " + fmt(avg) + " sat，较买入均价 630 sat " + (avg >= 630 ? "高 " : "低 ") + fmt(Math.abs(avg - 630)) + " sat。");
+              rows.push(spreadPct === null
+                ? "• 买卖价差比例不可用。"
+                : "• 买卖价差约 " + fmt(spreadPct, 2) + "%；价差越大，立即买卖的隐含成本越高。");
+              rows.push(Number.isFinite(depth)
+                ? "• 买盘挂单量约为持仓的 " + fmt(depth / held, 1) + " 倍；若本次分页完整且订单均有效，当前深度可覆盖持仓，但挂单可能撤销或变化。"
+                : "• 买盘深度不可用，不能判断 775 枚的退出覆盖程度。");
+              if (avg !== null) {
+                rows.push(avg <= 450 ? "• 风险阈值：已触及 450 sat 严重风险复查线，优先核查流动性与退出能力。"
+                  : avg <= 500 ? "• 风险阈值：已触及 500 sat 高风险复评线。"
+                  : avg <= 550 ? "• 风险阈值：已触及 550 sat 风险检查线。"
+                  : "• 风险阈值：当前模拟均价高于 550 sat 提醒线；仍需持续观察。");
+              }
+              const newsTitles = (socialNews.items || []).filter(x => x.category === "RGB ecosystem news").map(x => x.title).join(" ").toLowerCase();
+              if (/rc\\.2|release candidate|测试候选/.test(newsTitles)) {
+                rows.push("• 基本面解读：当前采集到的是 RGB 协议候选测试版本相关信息，说明底层开发仍在推进，但候选版本不等于稳定版发布，也不能直接证明 PPRGB 的迁移或应用已完成。");
+              } else {
+                rows.push("• 基本面解读：本次新闻标题不足以确认 PPRGB 关键里程碑已完成；需等待钱包主网支持、Lnfi 到 RGB Gateway 实测及原生合约迁移公告等可验证证据。");
+              }
+              rows.push("• 综合判断：仅凭本次订单簿与生态新闻，暂不构成自动买入或卖出信号；保持观察，重点跟踪项目里程碑、真实成交、买盘撤单率及价格阈值。");
+              return rows;
+            })(),
+            "",
+            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。X 原帖链接只有在取得可核验推文 ID 时才生成；若镜像不可用，会明确说明，不会伪造链接。";
           ];
           const message = lines.join("\n").slice(0, 3900);
 

@@ -911,6 +911,19 @@ jobs:
               .sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0));
             const major = candidates[0];
             let nextState = { ...saved.state, chatId, checkedAt: new Date().toISOString() };
+            // Remove the known false-positive Hive theme issue pinned by the previous broad matcher.
+            if (saved.state.pinnedUrl === "https://github.com/ausbitbank/banksia.io/issues/91" && saved.state.pinnedMessageId) {
+              try {
+                await telegram("unpinChatMessage", {
+                  chat_id: saved.state.pinnedChatId || chatId,
+                  message_id: saved.state.pinnedMessageId
+                });
+                console.log("Cleared previously pinned unrelated Hive issue.");
+              } catch (e) {
+                console.warn("Previously pinned unrelated Hive issue could not be unpinned: " + (e.message || e));
+              }
+              nextState = { chatId, checkedAt: new Date().toISOString() };
+            }
             if (major) {
               const textBody = String(major.fullText || major.excerpt).replace(/\s+/g, " ").trim();
               const fingerprint = String(major.url || textBody).trim();

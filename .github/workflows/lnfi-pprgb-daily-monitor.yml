@@ -445,13 +445,13 @@ jobs:
             }
 
             function parseRss(xml, source, feedUrl) {
-              const entries = [...xml.matchAll(/<item\\b[^>]*>([\\s\\S]*?)<\\/item>/gi)];
+              const entries = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)];
               const parsed = [];
               for (const entry of entries) {
                 const block = entry[1];
                 const guid = decodeFeedText(tagValue(block, "guid"));
-                const hrefMatch = (block.match(/https?:\\/\\/[^\\s<]+\\/status\\/(\\d{10,})/i) || [])[1];
-                const guidMatch = guid.match(/^\\s*(\\d{10,})\\s*$/);
+                const hrefMatch = (block.match(/https?:\/\/[^\s<]+\/status\/(\d{10,})/i) || [])[1];
+                const guidMatch = guid.match(/^\s*(\d{10,})\s*$/);
                 const postId = hrefMatch || (guidMatch && guidMatch[1]);
                 if (!postId) continue;
                 const creator = decodeFeedText(tagValue(block, "creator")).replace(/^@/, "").toLowerCase();

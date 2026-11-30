@@ -428,12 +428,25 @@ jobs:
                     seenSocialPostIds.add(postId);
                     const directUrl = "https://x.com/PPRGBthereal/status/" + postId;
                     const pos = html.indexOf(post.href);
-                    const snippet = clean(html.slice(Math.max(0, pos - 1800), Math.min(html.length, pos + 2600))).slice(0, 1100);
+                    // Read only the matching timeline item, not the surrounding profile/navigation chrome.
+                    const itemStart = html.lastIndexOf('class="timeline-item', pos);
+                    const nextItem = html.indexOf('class="timeline-item', pos + post.href.length);
+                    const itemHtml = itemStart >= 0
+                      ? html.slice(itemStart, nextItem > itemStart ? nextItem : Math.min(html.length, itemStart + 12000))
+                      : "";
+                    const contentMatch = itemHtml.match(/<div[^>]*class=["'][^"']*tweet-content[^"']*["'][^>]*>([\\s\\S]*?)<\\/div>/i);
+                    const excerpt = contentMatch ? clean(contentMatch[1]) : "";
+                    const hasRealPostText = excerpt.length >= 20 &&
+                      !/Tweets \\d+ Following|Followers \\d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);
+                    if (!hasRealPostText) {
+                      result.sourceNotes.push("推文 " + postId + " 已识别链接，但未能从对应帖子区块提取正文；不把页面导航文字当作推文内容");
+                      continue;
+                    }
                     result.items.push({
                       category: "PPRGB social posts",
                       source: source.name,
                       title: "PPRGB 原帖 " + postId,
-                      excerpt: snippet,
+                      excerpt,
                       url: directUrl,
                       mirrorUrl: source.url,
                       verifiedPostId: postId

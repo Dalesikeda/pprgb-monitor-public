@@ -403,7 +403,7 @@ jobs:
             const open = openRe.exec(html);
             if (!open) return "";
             const tag = open[1];
-            const tokenRe = new RegExp("</?" + tag + "\\b[^>]*>", "ig");
+            const tokenRe = new RegExp("</?" + tag + "\b[^>]*>", "ig");
             tokenRe.lastIndex = open.index + open[0].length;
             let depth = 1;
             let token;
@@ -448,11 +448,11 @@ jobs:
                     const directUrl = "https://x.com/PPRGBthereal/status/" + postId;
                     const pos = html.indexOf(post.href);
                     // Mirror themes use different card wrappers; locate the nearest known post boundary.
-                    const boundaryRe = /<(article|div|li)\\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
+                    const boundaryRe = /<(article|div|li)\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
                     let itemStart = -1;
                     let boundary;
                     while ((boundary = boundaryRe.exec(html)) && boundary.index < pos) itemStart = boundary.index;
-                    const nextBoundaryRe = /<(article|div|li)\\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
+                    const nextBoundaryRe = /<(article|div|li)\b[^>]*(?:class=["'][^"']*(?:timeline-item|tweet-card|tweet-item|tweet)[^"']*["']|data-testid=["']tweet["'])[^>]*>/ig;
                     nextBoundaryRe.lastIndex = Math.max(pos + post.href.length, 0);
                     const nextBoundary = nextBoundaryRe.exec(html);
                     let itemHtml = itemStart >= 0

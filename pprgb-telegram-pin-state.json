@@ -1,4 +1,9 @@
 {
   "chatId": 9169683686,
-  "checkedAt": "2026-11-30T11:07:15.162Z"
+  "pinnedChatId": 9169683686,
+  "pinnedMessageId": 31,
+  "pinnedFingerprint": "https://github.com/ausbitbank/banksia.io/issues/91",
+  "pinnedUrl": "https://github.com/ausbitbank/banksia.io/issues/91",
+  "pinnedAt": "2026-11-30T11:12:32.493Z",
+  "checkedAt": "2026-11-30T11:12:32.493Z"
 }

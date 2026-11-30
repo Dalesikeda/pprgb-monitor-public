@@ -470,6 +470,8 @@ jobs:
                       if (alt) tweetBody = alt[2];
                     }
                     const excerpt = tweetBody ? clean(tweetBody) : "";
+                    const timeMatch = itemHtml.match(/<time\\b[^>]*datetime=["']([^"']+)["']/i);
+                    const publishedAt = timeMatch ? timeMatch[1] : null;
                     const hasRealPostText = excerpt.length >= 20 &&
                       !/Tweets \d+ Following|Followers \d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);
                     if (!hasRealPostText) {
@@ -482,7 +484,13 @@ jobs:
                       category: "PPRGB social posts",
                       source: source.name,
                       title: "PPRGB 原帖 " + postId,
+                      authorHandle: "PPRGBthereal",
+                      authorName: "PPRGBthereal",
+                      publishedAt,
                       excerpt,
+                      fullText: excerpt,
+                      bodyLength: excerpt.length,
+                      bodyExtracted: true,
                       url: directUrl,
                       mirrorUrl: source.url,
                       verifiedPostId: postId
@@ -519,8 +527,20 @@ jobs:
               }
             }
 
+            const socialPosts = result.items.filter(item => item.category === "PPRGB social posts");
+            result.collectionSummary = {
+              socialPostCount: socialPosts.length,
+              postsWithFullText: socialPosts.filter(item => item.bodyExtracted === true && item.fullText).length,
+              postsMissingPublishedAt: socialPosts.filter(item => !item.publishedAt).length,
+              sourceCount: sources.length,
+              note: "Only successfully extracted post bodies are archived. A zero count means no verifiable post body was collected; it does not mean no new posts exist."
+            };
             fs.writeFileSync("pprgb-social-news.json", JSON.stringify(result, null, 2));
-            console.log(JSON.stringify({ collectedAt: result.collectedAt, itemCount: result.items.length, sourceNotes: result.sourceNotes }, null, 2));
+            console.log(JSON.stringify({
+              collectedAt: result.collectedAt,
+              collectionSummary: result.collectionSummary,
+              sourceNotes: result.sourceNotes
+            }, null, 2));
           }
 
           main().catch(e => {
@@ -531,6 +551,32 @@ jobs:
           });
           NODE
 
+      - name: Validate social archive
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require("node:fs");
+          const file = "pprgb-social-news.json";
+          if (!fs.existsSync(file)) throw new Error("Social archive file is missing.");
+          const data = JSON.parse(fs.readFileSync(file, "utf8"));
+          if (!Array.isArray(data.items)) throw new Error("Social archive has no items array.");
+          const posts = data.items.filter(x => x.category === "PPRGB social posts");
+          const full = posts.filter(x => x.bodyExtracted === true && typeof x.fullText === "string" && x.fullText.length >= 20);
+          const missing = posts.length - full.length;
+          console.log(JSON.stringify({
+            collectedAt: data.collectedAt,
+            socialPosts: posts.length,
+            fullTextPosts: full.length,
+            missingFullText: missing,
+            collectionSummary: data.collectionSummary || null,
+            sourceNotes: data.sourceNotes || []
+          }, null, 2));
+          if (missing > 0) console.warn("Some social post records do not contain a verified full body.");
+          if (posts.length === 0) console.warn("No verifiable PPRGB post body was collected in this run.");
+          NODE
+
       - name: Upload PPRGB snapshot
         if: success()
         uses: actions/upload-artifact@v4
@@ -539,6 +585,7 @@ jobs:
           path: |
             pprgb-snapshot.json
             pprgb-orders.json
+            pprgb-social-news.json
           retention-days: 30
 
       - name: Send PPRGB daily summary to Telegram

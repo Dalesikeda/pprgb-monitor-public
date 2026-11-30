@@ -380,7 +380,8 @@ jobs:
           const sources = [
             { name: "RGB Protocol updates", url: "https://rgb.info/category/updates/" },
             { name: "RGB Protocol Association news", url: "https://rgbprotocol.org/see-all-news/" },
-            { name: "PPRGB X profile mirror (third-party)", url: "https://www.sotwe.com/PPRGBthereal" }
+            { name: "PPRGB public profile mirror (third-party)", url: "https://teapawt.net/PPRGBthereal" },
+            { name: "PPRGB public profile mirror fallback (third-party)", url: "https://teapaw.org/PPRGBthereal" }
           ];
 
           function clean(s) {
@@ -410,11 +411,10 @@ jobs:
             for (const source of sources) {
               try {
                 const html = await get(source.url);
-                if (source.name === "PPRGB X profile mirror (third-party)") {
-                  const text = clean(html);
+                if (source.name.startsWith("PPRGB public profile mirror")) {
                   const hrefs = [...html.matchAll(/href=["']([^"']+)["']/gi)].map(m => m[1]);
                   const statusLinks = hrefs.map(href => {
-                    const match = href.match(/PPRGBthereal\/status\/([0-9]{10,})/i);
+                    const match = href.match(/(?:https?:\/\/[^/]+)?\/?PPRGBthereal\/status\/([0-9]{10,})/i);
                     return match ? { postId: match[1], href } : null;
                   }).filter(Boolean);
                   const seenPosts = new Set();
@@ -431,7 +431,8 @@ jobs:
                       title: "PPRGB 原帖 " + postId,
                       excerpt: snippet,
                       url: directUrl,
-                      mirrorUrl: source.url
+                      mirrorUrl: source.url,
+                      verifiedPostId: postId
                     });
                     if (seenPosts.size >= 5) break;
                   }

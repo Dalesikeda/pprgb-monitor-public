@@ -378,8 +378,8 @@ jobs:
           const fs = require("node:fs");
           const result = { collectedAt: new Date().toISOString(), items: [], sourceNotes: [], collectionSummary: {} };
           const queries = [
-            { platform: "X", label: "X 全网搜索 PPRGB", url: "https://rsshub.app/twitter/search/PPRGB" },
-            { platform: "X", label: "X 全网搜索 RGB Bitcoin", url: "https://rsshub.app/twitter/search/RGB%20Bitcoin" },
+            { platform: "X", label: "X 全网搜索 PPRGB", url: "https://rsshub.app/twitter/keyword/PPRGB" },
+            { platform: "X", label: "X 全网搜索 RGB Bitcoin", url: "https://rsshub.app/twitter/keyword/RGB%20Bitcoin" },
             { platform: "Reddit", label: "Reddit 搜索 PPRGB", url: "https://www.reddit.com/search.rss?q=PPRGB&sort=new&t=week" },
             { platform: "Reddit", label: "Reddit 搜索 RGB protocol", url: "https://www.reddit.com/search.rss?q=%22RGB%20protocol%22&sort=new&t=week" },
             { platform: "Google News", label: "新闻索引 PPRGB", url: "https://news.google.com/rss/search?q=PPRGB&hl=en-US&gl=US&ceid=US:en" },
@@ -448,6 +448,9 @@ jobs:
               sourceCount:queries.length, collectedCount:result.items.length,
               platforms:[...new Set(result.items.map(x=>x.platform))],
               priorityOrder:"重大消息 > 当天消息 > 近7天消息",
+              xSourceCount:queries.filter(q=>q.platform==="X").length,
+              xCollectedCount:result.items.filter(x=>x.platform==="X").length,
+              xHealthy:result.sourceNotes.filter(n=>n.startsWith("X ")).length===2 && result.sourceNotes.filter(n=>n.startsWith("X ") && n.includes("HTTP OK")).length===2,
               note:"覆盖可访问的公开 X 搜索镜像、Reddit 搜索 RSS 与 Google News 索引；不是所有平台/私密群组的完整抓取。RSS/API 不可用会在 sourceNotes 标明。重大级别仅作关键词初筛，必须核验原文后再判断事实。"
             };
             fs.writeFileSync("pprgb-social-news.json",JSON.stringify(result,null,2));

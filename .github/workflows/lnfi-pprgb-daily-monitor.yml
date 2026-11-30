@@ -396,6 +396,25 @@ jobs:
               .replace(/\s+/g, " ").trim();
           }
 
+
+          // Extract nested tweet-content safely; the prior non-greedy </div> could truncate text.
+          function extractTweetContent(html) {
+            const openRe = /<([a-z][\w:-]*)\b[^>]*class=["'][^"']*\btweet-content\b[^"']*["'][^>]*>/i;
+            const open = openRe.exec(html);
+            if (!open) return "";
+            const tag = open[1];
+            const tokenRe = new RegExp("</?" + tag + "\\b[^>]*>", "ig");
+            tokenRe.lastIndex = open.index + open[0].length;
+            let depth = 1;
+            let token;
+            while ((token = tokenRe.exec(html))) {
+              if (/^<\//.test(token[0])) depth--;
+              else if (!/\/>$/.test(token[0])) depth++;
+              if (depth === 0) return html.slice(open.index + open[0].length, token.index);
+            }
+            return "";
+          }
+
           async function get(url) {
             const res = await fetch(url, {
               headers: { "user-agent": "Mozilla/5.0 (compatible; PPRGBMonitor/1.0)" },
@@ -434,8 +453,8 @@ jobs:
                     const itemHtml = itemStart >= 0
                       ? html.slice(itemStart, nextItem > itemStart ? nextItem : Math.min(html.length, itemStart + 12000))
                       : "";
-                    const contentMatch = itemHtml.match(/<div[^>]*class=["'][^"']*tweet-content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
-                    const excerpt = contentMatch ? clean(contentMatch[1]) : "";
+                    const tweetBody = itemHtml ? extractTweetContent(itemHtml) : "";
+                    const excerpt = tweetBody ? clean(tweetBody) : "";
                     const hasRealPostText = excerpt.length >= 20 &&
                       !/Tweets \d+ Following|Followers \d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);
                     if (!hasRealPostText) {

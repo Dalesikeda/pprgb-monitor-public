@@ -504,15 +504,17 @@ jobs:
               }
               if (got === 0) result.sourceNotes.push("X @" + handle + ": 未从候选公开 RSS 镜像提取到带可核验 ID 的正文");
             }
+            result.items.sort((a,b) => (b.priority?.rank||0)-(a.priority?.rank||0) ||
+              (new Date(b.publishedAt||0)-new Date(a.publishedAt||0)));
             result.collectionSummary = {
-              sourceCount:queries.length, collectedCount:result.items.length,
+              sourceCount:queries.length + xAccounts.length, collectedCount:result.items.length,
               platforms:[...new Set(result.items.map(x=>x.platform))],
               priorityOrder:"重大消息 > 当天消息 > 近7天消息",
               xSourceCount:2,
               xCollectedCount:result.items.filter(x=>x.platform==="X").length,
               xHealthy:result.items.some(x=>x.platform==="X" && x.bodyExtracted===true && x.verifiedPostId),
               xFeedChecks,
-              note:"覆盖可访问的公开 X 搜索镜像、Reddit 搜索 RSS 与 Google News 索引；不是所有平台/私密群组的完整抓取。RSS/API 不可用会在 sourceNotes 标明。重大级别仅作关键词初筛，必须核验原文后再判断事实。"
+              note:"X 优先读取两个指定账号的公开 RSS 镜像；关键词搜索、Reddit 与 Google News 独立统计。只有取得可核验推文 ID 和正文的记录才计入 X；新闻索引不冒充 X 原帖。重大级别仅作关键词初筛，必须核验原文后再判断事实。"
             };
             fs.writeFileSync("pprgb-social-news.json",JSON.stringify(result,null,2));
             console.log(JSON.stringify({collectionSummary:result.collectionSummary,sourceNotes:result.sourceNotes},null,2));

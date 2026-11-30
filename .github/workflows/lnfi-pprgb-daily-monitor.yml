@@ -461,17 +461,17 @@ jobs:
                     // Fallback only when the local window contains exactly this post ID.
                     if (!itemHtml) {
                       const local = html.slice(Math.max(0, pos - 10000), Math.min(html.length, pos + 12000));
-                      const ids = [...local.matchAll(/\\/status\\/([0-9]{10,})/g)].map(m => m[1]);
+                      const ids = [...local.matchAll(/\/status\/([0-9]{10,})/g)].map(m => m[1]);
                       if (ids.length === 1 && ids[0] === postId) itemHtml = local;
                     }
                     let tweetBody = itemHtml ? extractTweetContent(itemHtml) : "";
                     if (!tweetBody && itemHtml) {
-                      const alt = itemHtml.match(/<(div|p)[^>]*(?:class=["'][^"']*(?:tweet-text|post-content|tweet-body)[^"']*["']|data-testid=["']tweetText["'])[^>]*>([\\s\\S]*?)<\\/\\1>/i);
+                      const alt = itemHtml.match(/<(div|p)[^>]*(?:class=["'][^"']*(?:tweet-text|post-content|tweet-body)[^"']*["']|data-testid=["']tweetText["'])[^>]*>([\s\S]*?)<\/\1>/i);
                       if (alt) tweetBody = alt[2];
                     }
                     const excerpt = tweetBody ? clean(tweetBody) : "";
                     const hasRealPostText = excerpt.length >= 20 &&
-                      !/Tweets \\d+ Following|Followers \\d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);
+                      !/Tweets \d+ Following|Followers \d+|Sort by Most recent|Highlights|Reposts Media/i.test(excerpt);
                     if (!hasRealPostText) {
                       const cardCount = (html.match(/(?:timeline-item|tweet-card|tweet-item|data-testid=["']tweet["'])/gi) || []).length;
                       const bodyCount = (html.match(/tweet-content|tweet-text|tweet-body|tweetText/gi) || []).length;

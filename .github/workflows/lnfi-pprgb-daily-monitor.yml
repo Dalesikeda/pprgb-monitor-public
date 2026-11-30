@@ -451,8 +451,13 @@ jobs:
                 const block = entry[2];
                 const linkTag = block.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i);
                 const link = linkTag ? linkTag[1] : decodeFeedText(tagValue(block, "link") || tagValue(block, "guid"));
-                const idMatch = String(link).match(/\/status\/(\d{10,})/);
-                if (!idMatch) continue;
+                // Nitter RSS often stores the numeric status ID in <guid>;
+                // the status URL may be plain text outside the <link> element.
+                const guid = decodeFeedText(tagValue(block, "guid"));
+                const statusMatch = (String(link || "") + " " + block).match(/\\/status\\/(\\d{10,})/);
+                const guidMatch = String(guid).match(/^\\s*(\\d{10,})\\s*$/);
+                const postId = statusMatch?.[1] || guidMatch?.[1];
+                if (!postId) continue;
                 const description = tagValue(block, "description") || tagValue(block, "content") || tagValue(block, "encoded") || tagValue(block, "summary");
                 const body = decodeFeedText(description);
                 const date = decodeFeedText(tagValue(block, "pubDate") || tagValue(block, "published") || tagValue(block, "updated"));
@@ -460,7 +465,7 @@ jobs:
                 parsed.push({
                   category: "Tracked X account posts",
                   source: source.name,
-                  title: source.name + " 原帖 " + idMatch[1],
+                  title: source.name + " 原帖 " + postId,
                   authorHandle: source.handle,
                   authorName: source.name,
                   publishedAt: date || null,
@@ -468,9 +473,9 @@ jobs:
                   fullText: body,
                   bodyLength: body.length,
                   bodyExtracted: true,
-                  url: "https://x.com/" + source.handle + "/status/" + idMatch[1],
+                  url: "https://x.com/" + source.handle + "/status/" + postId,
                   mirrorUrl: feedUrl,
-                  verifiedPostId: idMatch[1]
+                  verifiedPostId: postId
                 });
               }
               return parsed;

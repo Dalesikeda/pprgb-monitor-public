@@ -444,13 +444,74 @@ jobs:
             }
             result.items.sort((a,b) => (b.priority?.rank||0)-(a.priority?.rank||0) ||
               (new Date(b.publishedAt||0)-new Date(a.publishedAt||0)));
+            // Restore tracked-account RSS collection. Parse GUID as well as link:
+            // some mirrors put the numeric X status ID in <guid>, not <link>.
+            const xAccounts = ["PPRGBthereal", "WX_QKLSJS"];
+            const xFeedChecks = [];
+            for (const handle of xAccounts) {
+              let got = 0;
+              const candidates = [
+                "https://teapawt.net/" + handle + "/rss",
+                "https://teapaw.org/" + handle + "/rss",
+                "https://teapawt.org/" + handle + "/rss"
+              ];
+              for (const feedUrl of candidates) {
+                try {
+                  const res = await fetch(feedUrl, {
+                    headers: {"user-agent":"Mozilla/5.0 PPRGBMonitor/3.0"},
+                    signal: AbortSignal.timeout(15000)
+                  });
+                  if (!res.ok) throw new Error("HTTP " + res.status);
+                  const xml = await res.text();
+                  const entries = [...xml.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)];
+                  let parsed = 0;
+                  for (const entry of entries) {
+                    const block = entry[2];
+                    const guidMatch = block.match(/<(?:[\w.-]+:)?(?:guid|id)\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?(?:guid|id)\s*>/i);
+                    const linkMatch = block.match(/<link\b[^>]*href=["']([^"']+)["']/i);
+                    const linkTextMatch = block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i);
+                    const idSource = (linkMatch && linkMatch[1]) || (linkTextMatch && clean(linkTextMatch[1])) || (guidMatch && clean(guidMatch[1])) || "";
+                    const idMatch = idSource.match(/(?:status\/|statuses\/)([0-9]{10,})/i) || idSource.match(/^([0-9]{15,})$/);
+                    const postId = idMatch ? idMatch[1] : null;
+                    const bodyMatch = block.match(/<(?:description|content:encoded|content|summary)\b[^>]*>([\s\S]*?)<\/(?:description|content:encoded|content|summary)\s*>/i);
+                    const titleMatch = block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+                    const body = clean(bodyMatch ? bodyMatch[1] : (titleMatch ? titleMatch[1] : ""));
+                    const dateMatch = block.match(/<(?:pubDate|published|updated|dc:date)\b[^>]*>([\s\S]*?)<\/(?:pubDate|published|updated|dc:date)\s*>/i);
+                    const publishedAt = dateMatch ? clean(dateMatch[1]) : null;
+                    if (!postId || body.length < 20) continue;
+                    const key = "X:" + postId;
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    const directUrl = "https://x.com/" + handle + "/status/" + postId;
+                    const priority = score(body, publishedAt, {label:"PPRGB"});
+                    result.items.push({
+                      category:"Social & public posts", platform:"X",
+                      source:"X @" + handle, title:"X @" + handle + " 原帖 " + postId,
+                      authorHandle:handle, publishedAt, excerpt:body.slice(0,1000),
+                      fullText:body, bodyExtracted:true, url:directUrl,
+                      mirrorUrl:feedUrl, verifiedPostId:postId, priority
+                    });
+                    parsed++;
+                    got++;
+                    if (got >= 5) break;
+                  }
+                  xFeedChecks.push({handle,feedUrl,httpOk:true,entryCount:entries.length,parsedPosts:parsed});
+                  if (got > 0) break;
+                } catch (e) {
+                  xFeedChecks.push({handle,feedUrl,httpOk:false,error:String(e.message || e).slice(0,120)});
+                }
+                if (got >= 5) break;
+              }
+              if (got === 0) result.sourceNotes.push("X @" + handle + ": 未从候选公开 RSS 镜像提取到带可核验 ID 的正文");
+            }
             result.collectionSummary = {
               sourceCount:queries.length, collectedCount:result.items.length,
               platforms:[...new Set(result.items.map(x=>x.platform))],
               priorityOrder:"重大消息 > 当天消息 > 近7天消息",
-              xSourceCount:queries.filter(q=>q.platform==="X").length,
+              xSourceCount:2,
               xCollectedCount:result.items.filter(x=>x.platform==="X").length,
-              xHealthy:result.sourceNotes.filter(n=>n.startsWith("X ")).length===2 && result.sourceNotes.filter(n=>n.startsWith("X ") && n.includes("HTTP OK")).length===2,
+              xHealthy:result.items.some(x=>x.platform==="X" && x.bodyExtracted===true && x.verifiedPostId),
+              xFeedChecks,
               note:"覆盖可访问的公开 X 搜索镜像、Reddit 搜索 RSS 与 Google News 索引；不是所有平台/私密群组的完整抓取。RSS/API 不可用会在 sourceNotes 标明。重大级别仅作关键词初筛，必须核验原文后再判断事实。"
             };
             fs.writeFileSync("pprgb-social-news.json",JSON.stringify(result,null,2));

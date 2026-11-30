@@ -391,19 +391,23 @@ jobs:
           // Public RSSHub mirrors are fallback probes for X keyword search.
           // Availability is not guaranteed; record each host independently.
           const xKeywordTerms = ["PPRGB", "RGB Bitcoin", "Lnfi RGB"];
+          // Hosts listed healthy with RSS enabled by the live Nitter community tracker.
+          // Global search RSS route follows Nitter's documented /search/rss?f=tweets&q=...
           const xKeywordMirrors = [
-            "https://rsshub.rssforever.com",
-            "https://hub.slarker.me",
-            "https://rsshub.pseudoyu.com",
-            "https://rsshub.rss.tips",
-            "https://rsshub.ktachibana.party"
+            "https://xitter.cf",
+            "https://nitter.gq",
+            "https://xitter.gq",
+            "https://nitter.cf",
+            "https://teapawt.net",
+            "https://teapaw.org",
+            "https://teapawt.org"
           ];
           for (const host of xKeywordMirrors) {
             for (const term of xKeywordTerms) {
               queries.push({
                 platform: "X",
                 label: "X 关键词备用实例 " + new URL(host).host + " — " + term,
-                url: host + "/twitter/keyword/" + encodeURIComponent(term)
+                url: host + "/search/rss?f=tweets&q=" + encodeURIComponent(term)
               });
             }
           }

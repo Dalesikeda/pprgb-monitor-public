@@ -402,9 +402,14 @@ jobs:
           };
           function score(text, date, source) {
             const t = text.toLowerCase();
-            const major = /(mainnet.{0,30}(launch|live|release)|gateway.{0,30}(mainnet|launch|live)|迁移完成|主网上线|正式上线|重大升级|安全漏洞|被盗|攻击|exploit|hacked|security incident|延期|推迟|暂停|停止开发|token migration|contract migration)/i.test(text);
             const pprgb = /pprgb|pprgbthereal|rgbp2p/i.test(t) || /PPRGB/i.test(source?.label || "");
-            const ecosystemRelevant = pprgb || /rgb|lnfi|lightning|bitcoin/i.test(t);
+            // A generic mention of Bitcoin, Lightning, RGB colours, or "mainnet" is not enough.
+            // Require an explicit PPRGB reference or a tightly linked RGB/Lnfi product context.
+            const rgbProductContext = /\\b(?:rgb\\s*(?:protocol|asset|assets|mainnet|gateway|contract|standard|p2p)|lnfi\\s*(?:rgb|gateway)|rgbp2p)\\b/i.test(text);
+            const ecosystemRelevant = pprgb || rgbProductContext;
+            const major = pprgb
+              ? /(mainnet.{0,40}(launch|live|release)|gateway.{0,40}(mainnet|launch|live)|迁移完成|主网上线|正式上线|重大升级|安全漏洞|被盗|攻击|exploit|hacked|security incident|延期|推迟|暂停|停止开发|token migration|contract migration)/i.test(text)
+              : /(?:\\bRGB\\b.{0,80}(?:mainnet|gateway|migration|release|launch|上线|迁移|升级|漏洞|被盗|攻击|延期|推迟|暂停|停止开发)|(?:mainnet|gateway|migration|release|launch|上线|迁移|升级|漏洞|被盗|攻击|延期|推迟|暂停|停止开发).{0,80}\\bRGB\\b|\\bLnfi\\b.{0,80}(?:RGB|gateway|mainnet|migration|launch|上线|迁移|延期|推迟|暂停|停止开发))/i.test(text);
             const parsedDate = date ? new Date(date) : null;
             const validDate = parsedDate && Number.isFinite(parsedDate.getTime());
             const today = validDate && parsedDate.toISOString().slice(0,10) === new Date().toISOString().slice(0,10);

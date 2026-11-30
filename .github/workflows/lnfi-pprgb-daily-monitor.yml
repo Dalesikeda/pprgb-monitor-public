@@ -439,25 +439,23 @@ jobs:
             }
 
             function tagValue(block, tag) {
-              const tags = [...block.matchAll(/<(?:[\w.-]+:)?([\w.-]+)\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?([\w.-]+)\s*>/gi)];
-              const match = tags.find(m => m[1].toLowerCase() === tag.toLowerCase() && m[3].toLowerCase() === tag.toLowerCase());
-              return match ? match[2] : "";
+              const safe = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const match = block.match(new RegExp("<(?:[\\w.-]+:)?" + safe + "\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?" + safe + "\\s*>", "i"));
+              return match ? match[1] : "";
             }
 
             function parseRss(xml, source, feedUrl) {
-              const entries = [...xml.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)];
+              const entries = [...xml.matchAll(/<item\\b[^>]*>([\\s\\S]*?)<\\/item>/gi)];
               const parsed = [];
               for (const entry of entries) {
-                const block = entry[2];
-                const linkTag = block.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i);
-                const link = linkTag ? linkTag[1] : decodeFeedText(tagValue(block, "link") || tagValue(block, "guid"));
-                // Nitter RSS often stores the numeric status ID in <guid>;
-                // the status URL may be plain text outside the <link> element.
+                const block = entry[1];
                 const guid = decodeFeedText(tagValue(block, "guid"));
-                const statusMatch = (String(link || "") + " " + block).match(/\/status\/(\d{10,})/);
-                const guidMatch = String(guid).match(/^\s*(\d{10,})\s*$/);
-                const postId = statusMatch?.[1] || guidMatch?.[1];
+                const hrefMatch = (block.match(/https?:\\/\\/[^\\s<]+\\/status\\/(\\d{10,})/i) || [])[1];
+                const guidMatch = guid.match(/^\\s*(\\d{10,})\\s*$/);
+                const postId = hrefMatch || (guidMatch && guidMatch[1]);
                 if (!postId) continue;
+                const creator = decodeFeedText(tagValue(block, "creator")).replace(/^@/, "").toLowerCase();
+                if (creator && creator !== source.handle.toLowerCase()) continue;
                 const description = tagValue(block, "description") || tagValue(block, "content") || tagValue(block, "encoded") || tagValue(block, "summary");
                 const body = decodeFeedText(description);
                 const date = decodeFeedText(tagValue(block, "pubDate") || tagValue(block, "published") || tagValue(block, "updated"));

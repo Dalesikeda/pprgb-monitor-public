@@ -407,8 +407,11 @@ jobs:
 
           async function main() {
             const result = { collectedAt: new Date().toISOString(), items: [], sourceNotes: [] };
+            const seenSocialPostIds = new Set();
 
             for (const source of sources) {
+              if (source.name.includes("fallback") &&
+                  result.items.some(item => item.category === "PPRGB social posts")) continue;
               try {
                 const html = await get(source.url);
                 if (source.name.startsWith("PPRGB public profile mirror")) {
@@ -420,8 +423,9 @@ jobs:
                   const seenPosts = new Set();
                   for (const post of statusLinks) {
                     const postId = post.postId;
-                    if (seenPosts.has(postId)) continue;
+                    if (seenPosts.has(postId) || seenSocialPostIds.has(postId)) continue;
                     seenPosts.add(postId);
+                    seenSocialPostIds.add(postId);
                     const directUrl = "https://x.com/PPRGBthereal/status/" + postId;
                     const pos = html.indexOf(post.href);
                     const snippet = clean(html.slice(Math.max(0, pos - 1800), Math.min(html.length, pos + 2600))).slice(0, 1100);

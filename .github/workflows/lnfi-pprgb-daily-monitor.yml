@@ -385,14 +385,14 @@ jobs:
 
           function clean(s) {
             return String(s || "")
-              .replace(/<script[\\s\\S]*?<\\/script>/gi, " ")
-              .replace(/<style[\\s\\S]*?<\\/style>/gi, " ")
+              .replace(/<script[\s\S]*?<\/script>/gi, " ")
+              .replace(/<style[\s\S]*?<\/style>/gi, " ")
               .replace(/<[^>]+>/g, " ")
               .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
               .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
               .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h,16)))
-              .replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-              .replace(/\\s+/g, " ").trim();
+              .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+              .replace(/\s+/g, " ").trim();
           }
 
           async function get(url) {
@@ -423,7 +423,7 @@ jobs:
                     mirrorUrl: source.url
                   });
                 } else {
-                  const links = [...html.matchAll(/<a\\b[^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi)];
+                  const links = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
                   const seen = new Set();
                   for (const m of links) {
                     const title = clean(m[2]);

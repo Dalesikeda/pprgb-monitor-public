@@ -369,6 +369,98 @@ jobs:
           });
           NODE
 
+      - name: Collect RGB ecosystem news and PPRGB social posts
+        if: success()
+        continue-on-error: true
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+
+          const sources = [
+            { name: "RGB Protocol updates", url: "https://rgb.info/category/updates/" },
+            { name: "RGB Protocol Association news", url: "https://rgbprotocol.org/see-all-news/" },
+            { name: "PPRGB X profile mirror (third-party)", url: "https://www.sotwe.com/PPRGBthereal" }
+          ];
+
+          function clean(s) {
+            return String(s || "")
+              .replace(/<script[\\s\\S]*?<\\/script>/gi, " ")
+              .replace(/<style[\\s\\S]*?<\\/style>/gi, " ")
+              .replace(/<[^>]+>/g, " ")
+              .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
+              .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+              .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h,16)))
+              .replace(/&#(\\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+              .replace(/\\s+/g, " ").trim();
+          }
+
+          async function get(url) {
+            const res = await fetch(url, {
+              headers: { "user-agent": "Mozilla/5.0 (compatible; PPRGBMonitor/1.0)" },
+              signal: AbortSignal.timeout(18000)
+            });
+            if (!res.ok) throw new Error(url + " HTTP " + res.status);
+            return await res.text();
+          }
+
+          async function main() {
+            const result = { collectedAt: new Date().toISOString(), items: [], sourceNotes: [] };
+
+            for (const source of sources) {
+              try {
+                const html = await get(source.url);
+                if (source.name === "PPRGB X profile mirror (third-party)") {
+                  const text = clean(html);
+                  const start = text.indexOf("@PPRGBthereal");
+                  const excerpt = start >= 0 ? text.slice(start, start + 5200) : text.slice(0, 5200);
+                  result.items.push({
+                    category: "PPRGB social posts",
+                    source: source.name,
+                    title: "PPRGB @PPRGBthereal recent posts (third-party mirror)",
+                    excerpt,
+                    url: "https://x.com/PPRGBthereal",
+                    mirrorUrl: source.url
+                  });
+                } else {
+                  const links = [...html.matchAll(/<a\\b[^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi)];
+                  const seen = new Set();
+                  for (const m of links) {
+                    const title = clean(m[2]);
+                    let url = m[1];
+                    if (url.startsWith("/")) url = new URL(url, source.url).href;
+                    if (!url.startsWith("https://") || !url.includes("rgb")) continue;
+                    if (!title || title.length < 18 || title.length > 180 || seen.has(url)) continue;
+                    if (/read more|learn more|image|home|about/i.test(title)) continue;
+                    seen.add(url);
+                    result.items.push({
+                      category: "RGB ecosystem news",
+                      source: source.name,
+                      title,
+                      excerpt: "",
+                      url
+                    });
+                    if (seen.size >= 5) break;
+                  }
+                  result.sourceNotes.push(source.name + ": " + seen.size + " article links collected");
+                }
+              } catch (e) {
+                result.sourceNotes.push(source.name + ": unavailable (" + String(e.message || e).slice(0,120) + ")");
+              }
+            }
+
+            fs.writeFileSync("pprgb-social-news.json", JSON.stringify(result, null, 2));
+            console.log(JSON.stringify({ collectedAt: result.collectedAt, itemCount: result.items.length, sourceNotes: result.sourceNotes }, null, 2));
+          }
+
+          main().catch(e => {
+            console.error("News collection failed:", e.message || e);
+            fs.writeFileSync("pprgb-social-news.json", JSON.stringify({
+              collectedAt: new Date().toISOString(), items: [], sourceNotes: ["Collector failed: " + String(e.message || e)]
+            }, null, 2));
+          });
+          NODE
+
       - name: Upload PPRGB snapshot
         if: success()
         uses: actions/upload-artifact@v4
@@ -404,6 +496,7 @@ jobs:
           const exit = snapshot.market?.simulatedExit;
           const paginationOK = snapshot.market?.paginationComplete === true;
           const historyRows = snapshot.tradeHistory?.totalRowsAcrossAttempts || 0;
+          const socialNews = JSON.parse(fs.readFileSync("pprgb-social-news.json", "utf8"));
           const generatedAt = snapshot.generatedAt || new Date().toISOString();
 
           const lines = [
@@ -431,7 +524,23 @@ jobs:
               ? "API 历史接口返回 " + historyRows + " 条记录；尚未自动认定为真实成交。"
               : "本次测试接口未返回可确认的成交记录；不能据此断言没有成交。",
             "",
-            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算，挂单可能随时变化。"
+            "",
+            "【RGB 新闻热点与官方动态】",
+            ...(socialNews.items || []).filter(x => x.category === "RGB ecosystem news").slice(0, 3).flatMap(x => [
+              "• " + x.title,
+              x.url
+            ]),
+            "",
+            "【PPRGB 推文与社区动态】",
+            ...(socialNews.items || []).filter(x => x.category === "PPRGB social posts").slice(0, 1).flatMap(x => [
+              x.title,
+              (x.excerpt || "").slice(0, 1100),
+              "原账号：" + x.url,
+              "镜像来源：" + x.mirrorUrl
+            ]),
+            ...(socialNews.sourceNotes || []).map(x => "采集说明：" + x),
+            "",
+            "注意：订单簿是瞬时挂单快照，不是真实成交；卖出模拟为未扣费的指示性估算。社交内容来自公开页面，X 镜像为第三方来源，采集失败时不会编造内容。"
           ];
           const message = lines.join("\n").slice(0, 3900);
 

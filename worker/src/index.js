@@ -292,7 +292,7 @@ async function extractAndSaveMemories(env, userId, userText) {
   }
 }
 
-async function handleMessage(env, message) {
+async function handleMessage(env, message, ctx) {
   const chatId = message.chat?.id;
   const userId = message.from?.id;
   const text = message.text?.trim();
@@ -378,13 +378,18 @@ async function handleMessage(env, message) {
 
   await remember(env, userId, "user", text);
   const result = await askModel(env, userId, text);
-  await extractAndSaveMemories(env, userId, text);
   await remember(env, userId, "assistant", result.answer);
   await sendText(env, chatId, result.answer + result.usageText);
+
+  // Never make the user's reply wait for a second AI inference.
+  // Cloudflare keeps this task alive after the webhook response via waitUntil.
+  const memoryExtraction = extractAndSaveMemories(env, userId, text);
+  if (ctx?.waitUntil) ctx.waitUntil(memoryExtraction);
+  else await memoryExtraction;
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, service: "ai-chief", timestamp: new Date().toISOString() });
@@ -417,7 +422,7 @@ export default {
         ).bind(update.update_id, Date.now()).run();
         if (inserted.meta?.changes === 0) return json({ ok: true, duplicate: true });
       }
-      await handleMessage(env, incomingMessage);
+      await handleMessage(env, incomingMessage, ctx);
       return json({ ok: true });
     } catch (error) {
       console.error("AI Chief update failed:", error?.message || "unknown");

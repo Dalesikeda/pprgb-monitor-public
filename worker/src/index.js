@@ -32,6 +32,11 @@ async function sendText(env, chatId, text) {
   }
 }
 
+export async function releaseProcessedUpdate(env, updateId) {
+  if (!Number.isSafeInteger(updateId)) return;
+  await env.DB.prepare("DELETE FROM processed_updates WHERE update_id = ?").bind(updateId).run();
+}
+
 async function remember(env, userId, role, content) {
   await env.DB.prepare(
     "INSERT INTO conversation_messages (telegram_user_id, role, content, created_at) VALUES (?, ?, ?, ?)"
@@ -450,13 +455,19 @@ export default {
       return json({ ok: true });
     } catch (error) {
       console.error("AI Chief update failed:", error?.message || "unknown");
+      // Release the deduplication claim so Telegram can retry this failed update.
+      try {
+        if (update.update_id !== undefined) await releaseProcessedUpdate(env, update.update_id);
+      } catch (releaseError) {
+        console.error("Failed to release update claim:", releaseError?.message || "unknown");
+      }
       try {
         const chatId = update.message?.chat?.id;
         if (chatId && String(update.message?.from?.id) === String(env.OWNER_TELEGRAM_ID)) {
-          await sendText(env, chatId, "刚才处理消息时遇到故障，任务没有确认完成。请稍后重试；故障已记录。");
+          await sendText(env, chatId, "刚才处理消息时遇到故障，任务没有确认完成。Telegram 将尝试重新投递；如果没有恢复，请稍后重试。");
         }
       } catch {}
-      return json({ ok: true, handled_with_error: true });
+      return json({ ok: false, error: "update_processing_failed" }, 500);
     }
   },
 };

@@ -1,0 +1,39 @@
+name: Test AI Chief Preview D1
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview-d1-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout development code
+        uses: actions/checkout@v4
+        with:
+          ref: feature/jarvis-task-management
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Wrangler
+        working-directory: worker
+        run: npm install
+
+      - name: Initialize Preview D1 schema
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 execute ai-chief-preview-db --remote --file=./schema.sql --config=./wrangler.preview.toml
+
+      - name: Verify Preview memory insert, read, update, and delete
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 execute ai-chief-preview-db --remote --file=./test/preview-db-smoke.sql --config=./wrangler.preview.toml

@@ -378,6 +378,42 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, service: "ai-chief", timestamp: new Date().toISOString() });
     }
+
+    // Preview-only diagnostic. It is disabled unless a one-time secret is
+    // provisioned by the Preview validation workflow.
+    if (url.pathname === "/__preview/db-check") {
+      if (request.method !== "POST") return new Response("Not found", { status: 404 });
+      const expected = env.PREVIEW_DIAGNOSTIC_SECRET;
+      const supplied = request.headers.get("Authorization") || "";
+      if (!expected || supplied !== "Bearer " + expected) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      const probeId = crypto.randomUUID();
+      try {
+        await ensureAssistantTables(env);
+        await env.DB.prepare(
+          "CREATE TABLE IF NOT EXISTS __jarvis_preview_probe (probe_id TEXT PRIMARY KEY, probe_value TEXT NOT NULL)"
+        ).run();
+        await env.DB.prepare(
+          "INSERT INTO __jarvis_preview_probe (probe_id, probe_value) VALUES (?, ?)"
+        ).bind(probeId, "preview-d1-ok").run();
+        const row = await env.DB.prepare(
+          "SELECT probe_value FROM __jarvis_preview_probe WHERE probe_id = ?"
+        ).bind(probeId).first();
+        if (row?.probe_value !== "preview-d1-ok") {
+          throw new Error("Preview D1 read-after-write assertion failed");
+        }
+        await env.DB.prepare("DELETE FROM __jarvis_preview_probe WHERE probe_id = ?").bind(probeId).run();
+        return json({ ok: true, database: "preview-d1", checks: ["schema", "insert", "read", "delete"] });
+      } catch (error) {
+        try {
+          await env.DB.prepare("DELETE FROM __jarvis_preview_probe WHERE probe_id = ?").bind(probeId).run();
+        } catch {}
+        console.error("Preview D1 diagnostic failed:", error?.message || "unknown");
+        return json({ ok: false, error: "preview_d1_check_failed" }, 500);
+      }
+    }
+
     if (request.method !== "POST" || url.pathname !== "/telegram/webhook") {
       return new Response("Not found", { status: 404 });
     }

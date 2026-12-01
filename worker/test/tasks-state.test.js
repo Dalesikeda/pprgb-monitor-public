@@ -62,7 +62,7 @@ test("cleanupProcessedUpdates deletes only claims older than the seven-day reten
   };
 
   assert.equal(await cleanupProcessedUpdates(env, now), 3);
-  assert.match(capturedSql, /DELETE FROM processed_updates WHERE created_at < \\?/);
+  assert.equal(capturedSql, "DELETE FROM processed_updates WHERE created_at < ?");
   assert.equal(capturedCutoff, now - 7 * 24 * 60 * 60 * 1000);
 });
 

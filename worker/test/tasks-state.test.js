@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveTaskTransition } from "../src/index.js";
+import { resolveTaskTransition, withTimeout } from "../src/index.js";
 
 test("task transitions follow the allowed lifecycle", () => {
   assert.deepEqual(resolveTaskTransition("pending", "task_start"), {
@@ -28,4 +28,16 @@ test("task transitions reject invalid or repeated state changes", () => {
   assert.equal(resolveTaskTransition("failed", "task_fail"), null);
   assert.equal(resolveTaskTransition("completed", "task_start"), null);
   assert.equal(resolveTaskTransition("pending", "unknown"), null);
+});
+
+
+test("withTimeout returns a result before its deadline", async () => {
+  assert.equal(await withTimeout(Promise.resolve("ok"), 50), "ok");
+});
+
+test("withTimeout rejects a stalled operation with a clear timeout error", async () => {
+  await assert.rejects(
+    () => withTimeout(new Promise(() => {}), 10, "mock operation timed out"),
+    /mock operation timed out/,
+  );
 });

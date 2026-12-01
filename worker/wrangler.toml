@@ -9,3 +9,13 @@ database_id = "024de764-eaaa-49c3-80c9-c175b52a897d"
 
 [ai]
 binding = "AI"
+
+[previews]
+
+[previews.ai]
+binding = "AI"
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "ai-chief-preview-db"
+database_id = "de74b13b-3d3b-4f43-b4bc-2d2568215a55"

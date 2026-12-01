@@ -4,9 +4,11 @@
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy --config wrangler.toml",
-    "dev": "wrangler dev --config wrangler.toml"
+    "dev": "wrangler dev --config wrangler.toml",
+    "test": "node --test",
+    "deploy:preview": "wrangler deploy --config wrangler.preview.toml"
   },
   "devDependencies": {
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.135.0"
   }
 }

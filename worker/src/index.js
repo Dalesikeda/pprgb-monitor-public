@@ -1,4 +1,4 @@
-import { ensureMemoryStore, listMemories as listStructuredMemories, upsertMemory, deleteMemoriesByKeyword, buildMemoryContext, isSafeMemoryContent } from "./memory.js";
+import { ensureMemoryStore, listMemories as listStructuredMemories, upsertMemory, deleteMemoriesByKeyword, buildMemoryContext, isSafeMemoryContent, updateMemoryContent, deleteMemory } from "./memory.js";
 
 const SYSTEM_PROMPT = `你是用户的私人 AI 总管（AI Chief），使用中文交流，除非用户要求其他语言。
 你负责理解任务、研究、规划和汇报。必须区分已核实事实、推断和不确定信息；没有接入的数据不得假装已经检查。
@@ -285,18 +285,19 @@ async function handleMessage(env, message) {
     return;
   }
   if (text.startsWith("/help")) {
-    await sendText(env, chatId, "AI 总管指令：\n/today 今日简报\n/status 系统状态\n/market 投资监控（接入中）\n/money 盈利项目（接入中）\n/research 研究任务\n/tasks [状态] 查看任务列表\n/task_add 标题 | 描述 创建任务\n/task 编号 查看详情\n/task_start 编号 标记执行中\n/task_done 编号 [结果] 标记完成\n/task_fail 编号 [原因] 标记失败\n/task_reopen 编号 重新设为待处理\n/remember 内容：保存长期记忆\n/memories：查看长期记忆\n/forget 关键词：删除匹配记忆\n/usage：查看今日用量\n\n普通中文消息可直接对话。涉及资金、付费或对外操作必须逐项审批。");
+    await sendText(env, chatId, "AI 总管指令：\n/today 今日简报\n/status 系统状态\n/market 投资监控（接入中）\n/money 盈利项目（接入中）\n/research 研究任务\n/tasks [状态] 查看任务列表\n/task_add 标题 | 描述 创建任务\n/task 编号 查看详情\n/task_start 编号 标记执行中\n/task_done 编号 [结果] 标记完成\n/task_fail 编号 [原因] 标记失败\n/task_reopen 编号 重新设为待处理\n/remember 内容：保存长期记忆\n/memories：查看长期记忆\n/forget 关键词：删除匹配记忆\n/memory_edit 编号 新内容：修改单条记忆\n/memory_delete 编号：删除单条记忆\n/usage：查看今日用量\n\n普通中文消息可直接对话。涉及资金、付费或对外操作必须逐项审批。");
     return;
   }
   if (text.startsWith("/remember ")) {
     const content = text.slice(10).trim();
     if (!content) { await sendText(env, chatId, "请在 /remember 后面写下要保存的内容。"); return; }
+    if (!isSafeMemoryContent(content)) { await sendText(env, chatId, "这段内容疑似包含密码、密钥或验证码，不能保存。"); return; }
     await env.DB.prepare("INSERT INTO user_memories (telegram_user_id, content, created_at) VALUES (?, ?, ?)").bind(String(userId), content.slice(0, 2000), Date.now()).run();
     await sendText(env, chatId, "已保存这条长期记忆。用 /memories 查看，或 /forget 关键词 删除。"); return;
   }
   if (text === "/memories") {
     const memories = await getMemories(env, userId);
-    await sendText(env, chatId, memories.length ? "你的长期记忆：\n" + memories.map((m,i) => (i+1)+". "+m.content).join("\n") : "目前还没有长期记忆。发送 /remember 内容 来保存。"); return;
+    await sendText(env, chatId, memories.length ? "你的长期记忆（编号可用于编辑/删除）：\n" + memories.map(m => m.id + ". " + m.content).join("\n") + "\n\n编辑：/memory_edit 编号 新内容\n删除：/memory_delete 编号" : "目前还没有长期记忆。发送 /remember 内容 来保存。"); return;
   }
   if (text.startsWith("/forget ")) {
     const keyword = text.slice(8).trim();
@@ -304,6 +305,41 @@ async function handleMessage(env, message) {
     const r = await env.DB.prepare("DELETE FROM user_memories WHERE telegram_user_id = ? AND instr(content, ?) > 0").bind(String(userId), keyword).run();
     const structuredDeleted = await deleteMemoriesByKeyword(env, userId, keyword);
     await sendText(env, chatId, "已删除匹配记忆 " + ((r.meta?.changes || 0) + structuredDeleted) + " 条。"); return;
+  }
+  const memoryEdit = text.match(/^\/memory_edit(?:@\w+)?\s+([ml]\d+)\s+([\s\S]+)$/);
+  if (memoryEdit) {
+    const [, memoryId, newContent] = memoryEdit;
+    if (!isSafeMemoryContent(newContent)) { await sendText(env, chatId, "这段内容疑似包含密码、密钥或验证码，不能保存。"); return; }
+    let changed = 0;
+    if (memoryId.startsWith("m")) changed = await updateMemoryContent(env, userId, memoryId.slice(1), newContent);
+    else {
+      const result = await env.DB.prepare("UPDATE user_memories SET content = ? WHERE id = ? AND telegram_user_id = ?")
+        .bind(newContent.slice(0, 2000), Number(memoryId.slice(1)), String(userId)).run();
+      changed = result.meta?.changes || 0;
+    }
+    await sendText(env, chatId, changed ? "记忆 " + memoryId + " 已更新。" : "没有找到这条属于你的记忆，或内容未发生变化。");
+    return;
+  }
+  if (/^\/memory_edit(?:@\w+)?(?:\s|$)/.test(text)) {
+    await sendText(env, chatId, "格式：/memory_edit m12 新内容（m 开头为自动记忆，l 开头为旧版手动记忆）");
+    return;
+  }
+  const memoryDelete = text.match(/^\/memory_delete(?:@\w+)?\s+([ml]\d+)$/);
+  if (memoryDelete) {
+    const memoryId = memoryDelete[1];
+    let deleted = 0;
+    if (memoryId.startsWith("m")) deleted = await deleteMemory(env, userId, memoryId.slice(1));
+    else {
+      const result = await env.DB.prepare("DELETE FROM user_memories WHERE id = ? AND telegram_user_id = ?")
+        .bind(Number(memoryId.slice(1)), String(userId)).run();
+      deleted = result.meta?.changes || 0;
+    }
+    await sendText(env, chatId, deleted ? "记忆 " + memoryId + " 已删除。" : "没有找到这条属于你的记忆。");
+    return;
+  }
+  if (/^\/memory_delete(?:@\w+)?(?:\s|$)/.test(text)) {
+    await sendText(env, chatId, "格式：/memory_delete m12（m 开头为自动记忆，l 开头为旧版手动记忆）");
+    return;
   }
   if (text === "/usage") {
     const u = await getUsageToday(env, userId);

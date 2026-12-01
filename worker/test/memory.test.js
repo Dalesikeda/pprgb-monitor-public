@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ensureAssistantTables } from "../src/index.js";
+import { ensureAssistantTables, releaseProcessedUpdate } from "../src/index.js";
 import {
   isSafeMemoryContent,
   upsertMemory,
@@ -182,4 +182,14 @@ test("trims and bounds memory fields and normalizes source values", async () => 
     () => upsertMemory(env, 101, "unknown", "key", "value"),
     /Invalid memory category/,
   );
+});
+
+
+test("releases a failed webhook update claim so it can be retried", async () => {
+  let sql = "";
+  let values = [];
+  const env = { DB: { prepare(query) { sql = query; return { bind(...args) { values = args; return { async run() { return { meta: { changes: 1 } }; } }; } }; } } };
+  await releaseProcessedUpdate(env, 987654321);
+  assert.match(sql, /^DELETE FROM processed_updates WHERE update_id = \?$/);
+  assert.deepEqual(values, [987654321]);
 });

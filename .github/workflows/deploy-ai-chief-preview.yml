@@ -10,28 +10,58 @@ jobs:
   deploy-preview:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout guarded PR #4 Preview candidate
         uses: actions/checkout@v4
         with:
-          ref: feature/jarvis-task-management
+          ref: preview/deploy-pr4-fd6cac0
+          fetch-depth: 0
+
+      - name: Verify approved PR #4 source
+        env:
+          EXPECTED_BASE: fd6cac0363fb29fec7ea661c5ea5a8e917dbe89c
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$EXPECTED_BASE" HEAD
+          git diff --quiet "$EXPECTED_BASE" HEAD -- worker/src worker/test
+          test "$(grep -E '^name = ' worker/wrangler.preview.toml | head -1)" = 'name = "my-personal-ai-chief-preview"'
+          echo "Verified isolated Preview candidate."
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
 
-      - name: Install Wrangler
+      - name: Install dependencies
         working-directory: worker
-        run: npm install
+        run: npm ci
 
-      - name: Deploy isolated Preview Worker
+      - name: Run offline unit tests
+        working-directory: worker
+        run: npm test
+
+      - name: Deploy isolated Preview Worker only
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
-            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets first."
-            exit 1
-          fi
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
           npx wrangler deploy --config wrangler.preview.toml
+
+      - name: Verify Preview health without invoking AI
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 10); do
+            if curl --silent --show-error --fail \
+              "https://my-personal-ai-chief-preview.a627650480.workers.dev/health"; then
+              echo
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Preview /health did not become healthy."
+          exit 1

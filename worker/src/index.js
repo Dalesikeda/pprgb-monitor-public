@@ -377,7 +377,27 @@ async function handleMessage(env, message, ctx) {
   }
 
   await remember(env, userId, "user", text);
-  const result = await askModel(env, userId, text);
+  // Acknowledge immediately so a slow model call never looks like a lost Telegram message.
+  await sendText(env, chatId, "已收到，正在组织完整回答，请稍候。");
+  const inferenceStartedAt = Date.now();
+  console.log("AI inference started", { userId: String(userId), inputChars: text.length });
+  let result;
+  try {
+    result = await askModel(env, userId, text);
+  } catch (error) {
+    console.error("AI inference failed", {
+      userId: String(userId),
+      durationMs: Date.now() - inferenceStartedAt,
+      error: error?.message || "unknown",
+    });
+    await sendText(env, chatId, "我已收到你的消息，但 AI 模型本次未能完成回答。请稍后重试；这不是你的消息发送失败。");
+    return;
+  }
+  console.log("AI inference completed", {
+    userId: String(userId),
+    durationMs: Date.now() - inferenceStartedAt,
+    answerChars: result.answer.length,
+  });
   await remember(env, userId, "assistant", result.answer);
   await sendText(env, chatId, result.answer + result.usageText);
 

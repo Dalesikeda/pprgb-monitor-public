@@ -38,7 +38,13 @@ async function remember(env, userId, role, content) {
   ).bind(String(userId), role, content.slice(0, 12000), Date.now()).run();
 }
 
-async function ensureAssistantTables(env) {
+export async function ensureAssistantTables(env) {
+  // Bootstrap every table before any request-deduplication or message operation.
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS processed_updates (update_id INTEGER PRIMARY KEY, created_at INTEGER NOT NULL)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS conversation_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('user', 'assistant')), content TEXT NOT NULL, created_at INTEGER NOT NULL)").run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_conversation_user_id ON conversation_messages(telegram_user_id, id DESC)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK (status IN ('pending', 'in_progress', 'completed', 'failed')), result TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_tasks_user_updated ON tasks(telegram_user_id, updated_at DESC)").run();
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memories (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)").run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_memories_user ON user_memories(telegram_user_id, id DESC)").run();
   await ensureMemoryStore(env);
@@ -391,14 +397,14 @@ export default {
         String(incomingMessage.from?.id) !== String(env.OWNER_TELEGRAM_ID)) {
       return json({ ok: true, ignored: true });
     }
-    if (update.update_id !== undefined) {
-      const inserted = await env.DB.prepare(
-        "INSERT OR IGNORE INTO processed_updates (update_id, created_at) VALUES (?, ?)"
-      ).bind(update.update_id, Date.now()).run();
-      if (inserted.meta?.changes === 0) return json({ ok: true, duplicate: true });
-    }
     try {
       await ensureAssistantTables(env);
+      if (update.update_id !== undefined) {
+        const inserted = await env.DB.prepare(
+          "INSERT OR IGNORE INTO processed_updates (update_id, created_at) VALUES (?, ?)"
+        ).bind(update.update_id, Date.now()).run();
+        if (inserted.meta?.changes === 0) return json({ ok: true, duplicate: true });
+      }
       await handleMessage(env, incomingMessage);
       return json({ ok: true });
     } catch (error) {

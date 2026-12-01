@@ -53,6 +53,16 @@ export async function releaseProcessedUpdate(env, updateId) {
   await env.DB.prepare("DELETE FROM processed_updates WHERE update_id = ?").bind(updateId).run();
 }
 
+const PROCESSED_UPDATE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+export async function cleanupProcessedUpdates(env, now = Date.now()) {
+  const cutoff = now - PROCESSED_UPDATE_RETENTION_MS;
+  const result = await env.DB.prepare(
+    "DELETE FROM processed_updates WHERE created_at < ?"
+  ).bind(cutoff).run();
+  return result.meta?.changes ?? 0;
+}
+
 async function remember(env, userId, role, content) {
   await env.DB.prepare(
     "INSERT INTO conversation_messages (telegram_user_id, role, content, created_at) VALUES (?, ?, ?, ?)"
@@ -473,6 +483,13 @@ export default {
     try {
       await ensureAssistantTables(env);
       if (update.update_id !== undefined) {
+        // Best-effort pruning: retain a week of deduplication history to cover delayed Telegram retries.
+        try {
+          const removed = await cleanupProcessedUpdates(env);
+          if (removed > 0) console.log("Pruned expired Telegram update claims", { removed });
+        } catch (cleanupError) {
+          console.warn("Could not prune expired Telegram update claims:", cleanupError?.message || "unknown");
+        }
         const inserted = await env.DB.prepare(
           "INSERT OR IGNORE INTO processed_updates (update_id, created_at) VALUES (?, ?)"
         ).bind(update.update_id, Date.now()).run();

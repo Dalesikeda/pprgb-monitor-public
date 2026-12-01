@@ -244,14 +244,14 @@ async function askModel(env, userId, text) {
 }
 async function extractAndSaveMemories(env, userId, userText) {
   if (!env.AI || !userText || userText.length < 12) return;
-  if (/\\b(?:password|passwd|api[_ -]?key|bot[_ -]?token)\\b|密码|验证码|助记词|私钥/i.test(userText)) return;
+  if (/\b(?:password|passwd|api[_ -]?key|bot[_ -]?token)\b|密码|验证码|助记词|私钥/i.test(userText)) return;
   const prompt = [
     "你是长期记忆提取器。只提取用户明确表达、未来对话确实有帮助且可能长期有效的信息。",
     "类别只能是 preference、project、rule、contact。不要提取临时问题、猜测、敏感信息、密码、密钥、验证码、金融账户凭证。",
     "只输出 JSON 数组，不要 Markdown。最多 3 条。格式：[{\\"category\\":\\"preference\\",\\"key\\":\\"回答语言\\",\\"content\\":\\"偏好使用中文\\",\\"confidence\\":0.9}]",
     "若无值得保存内容，输出 []。",
     "用户消息：", userText
-  ].join("\\n");
+  ].join("\n");
   try {
     const result = await env.AI.run("@cf/qwen/qwen3.8-27b", {
       messages: [{ role: "system", content: "严格遵守 JSON 输出格式，不要补充说明。" }, { role: "user", content: prompt }],

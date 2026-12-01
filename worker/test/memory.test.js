@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { ensureAssistantTables } from "../src/index.js";
 import {
   isSafeMemoryContent,
   upsertMemory,
@@ -111,4 +112,36 @@ test("keyword deletion and memory context are scoped to the owner", async () => 
   assert.doesNotMatch(context, /other user/);
   assert.equal(await deleteMemoriesByKeyword(env, 101, "Jarvis"), 1);
   assert.equal((await listMemories(env, 202)).length, 1);
+});
+
+
+test("bootstraps every D1 table before webhook operations", async () => {
+  const statements = [];
+  const env = {
+    DB: {
+      prepare(sql) {
+        const statement = {
+          bind() { return statement; },
+          async run() { statements.push(sql); return { meta: { changes: 1 } }; },
+        };
+        return statement;
+      },
+    },
+  };
+  await ensureAssistantTables(env);
+  for (const table of [
+    "processed_updates",
+    "conversation_messages",
+    "tasks",
+    "user_memories",
+    "user_memory_items",
+    "ai_usage_daily",
+  ]) {
+    assert.ok(
+      statements.some(sql => sql.includes("CREATE TABLE IF NOT EXISTS " + table)),
+      "missing table bootstrap: " + table,
+    );
+  }
+  assert.ok(statements.some(sql => sql.includes("idx_tasks_user_updated")));
+  assert.ok(statements.some(sql => sql.includes("idx_conversation_user_id")));
 });

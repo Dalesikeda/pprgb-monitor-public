@@ -1,3 +1,5 @@
+import { ensureMemoryStore, listMemories as listStructuredMemories, upsertMemory, deleteMemoriesByKeyword, buildMemoryContext, isSafeMemoryContent } from "./memory.js";
+
 const SYSTEM_PROMPT = `你是用户的私人 AI 总管（AI Chief），使用中文交流，除非用户要求其他语言。
 你负责理解任务、研究、规划和汇报。必须区分已核实事实、推断和不确定信息；没有接入的数据不得假装已经检查。
 未经用户逐项明确批准，不得执行转账、交易、购买、付费订阅、对外发送邮件/消息、公开发布、不可逆操作或其他重大风险操作。
@@ -39,11 +41,13 @@ async function remember(env, userId, role, content) {
 async function ensureAssistantTables(env) {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memories (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)").run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_memories_user ON user_memories(telegram_user_id, id DESC)").run();
+  await ensureMemoryStore(env);
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS ai_usage_daily (usage_date TEXT NOT NULL, telegram_user_id TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, estimated_neurons INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (usage_date, telegram_user_id))").run();
 }
 async function getMemories(env, userId) {
-  const r = await env.DB.prepare("SELECT id, content FROM user_memories WHERE telegram_user_id = ? ORDER BY id DESC LIMIT 20").bind(String(userId)).all();
-  return (r.results || []).reverse();
+  const legacy = await env.DB.prepare("SELECT id, content FROM user_memories WHERE telegram_user_id = ? ORDER BY id DESC LIMIT 20").bind(String(userId)).all();
+  const structured = await listStructuredMemories(env, userId, 30);
+  return [ ...(structured || []).map(m => ({ id: "m" + m.id, content: "[" + m.category + "] " + m.memory_key + "：" + m.content })), ...(legacy.results || []).map(m => ({ id: "l" + m.id, content: m.content })) ].slice(0, 50).reverse();
 }
 function beijingDate() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -218,7 +222,7 @@ async function askModel(env, userId, text) {
   if (!env.AI) return { answer: "Cloudflare Workers AI 尚未连接。请检查 Worker 的 AI 绑定；现有 OpenAI 配置已保留，但不会自动调用付费 API。", usageText: "" };
   const history = await getHistory(env, userId);
   const memories = await getMemories(env, userId);
-  const memoryText = memories.length ? "\n\n用户长期记忆（用户主动保存）：\n" + memories.map(m => "- " + m.content).join("\n") : "";
+  const memoryText = await buildMemoryContext(env, userId, 30) + (memories.length ? "\n\n历史手动记忆：\n" + memories.filter(m => String(m.id).startsWith("l")).map(m => "- " + m.content).join("\n") : "");
   const messages = [{ role: "system", content: SYSTEM_PROMPT + memoryText }, ...history];
   const result = await env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, max_tokens: 1200 });
   const raw = result?.response || result?.choices?.[0]?.message?.content;
@@ -238,6 +242,36 @@ async function askModel(env, userId, text) {
     "说明：仅统计贾维斯；不是 Cloudflare 账户实时余额。";
   return { answer, usageText };
 }
+async function extractAndSaveMemories(env, userId, userText) {
+  if (!env.AI || !userText || userText.length < 12) return;
+  if (/\\b(?:password|passwd|api[_ -]?key|bot[_ -]?token)\\b|密码|验证码|助记词|私钥/i.test(userText)) return;
+  const prompt = [
+    "你是长期记忆提取器。只提取用户明确表达、未来对话确实有帮助且可能长期有效的信息。",
+    "类别只能是 preference、project、rule、contact。不要提取临时问题、猜测、敏感信息、密码、密钥、验证码、金融账户凭证。",
+    "只输出 JSON 数组，不要 Markdown。最多 3 条。格式：[{\\"category\\":\\"preference\\",\\"key\\":\\"回答语言\\",\\"content\\":\\"偏好使用中文\\",\\"confidence\\":0.9}]",
+    "若无值得保存内容，输出 []。",
+    "用户消息：", userText
+  ].join("\\n");
+  try {
+    const result = await env.AI.run("@cf/qwen/qwen3.8-27b", {
+      messages: [{ role: "system", content: "严格遵守 JSON 输出格式，不要补充说明。" }, { role: "user", content: prompt }],
+      temperature: 0,
+      max_tokens: 400
+    });
+    const raw = result?.response || result?.choices?.[0]?.message?.content || "[]";
+    const jsonText = raw.slice(raw.indexOf("["), raw.lastIndexOf("]") + 1);
+    const items = JSON.parse(jsonText);
+    if (!Array.isArray(items)) return;
+    for (const item of items.slice(0, 3)) {
+      if (!["preference", "project", "rule", "contact"].includes(item.category)) continue;
+      if (Number(item.confidence) < 0.8 || !isSafeMemoryContent(item.content)) continue;
+      await upsertMemory(env, userId, item.category, item.key, item.content, "automatic");
+    }
+  } catch (error) {
+    console.error("Automatic memory extraction skipped:", error?.message || "unknown");
+  }
+}
+
 async function handleMessage(env, message) {
   const chatId = message.chat?.id;
   const userId = message.from?.id;
@@ -268,7 +302,8 @@ async function handleMessage(env, message) {
     const keyword = text.slice(8).trim();
     if (!keyword) { await sendText(env, chatId, "请在 /forget 后面填写关键词。"); return; }
     const r = await env.DB.prepare("DELETE FROM user_memories WHERE telegram_user_id = ? AND instr(content, ?) > 0").bind(String(userId), keyword).run();
-    await sendText(env, chatId, "已删除匹配记忆 " + (r.meta?.changes || 0) + " 条。"); return;
+    const structuredDeleted = await deleteMemoriesByKeyword(env, userId, keyword);
+    await sendText(env, chatId, "已删除匹配记忆 " + ((r.meta?.changes || 0) + structuredDeleted) + " 条。"); return;
   }
   if (text === "/usage") {
     const u = await getUsageToday(env, userId);
@@ -287,6 +322,7 @@ async function handleMessage(env, message) {
 
   await remember(env, userId, "user", text);
   const result = await askModel(env, userId, text);
+  await extractAndSaveMemories(env, userId, text);
   await remember(env, userId, "assistant", result.answer);
   await sendText(env, chatId, result.answer + result.usageText);
 }

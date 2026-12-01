@@ -34,6 +34,20 @@ async function sendText(env, chatId, text) {
   }
 }
 
+export async function withTimeout(promise, timeoutMs, message = "Operation timed out") {
+  let timeoutId;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
 export async function releaseProcessedUpdate(env, updateId) {
   if (!Number.isSafeInteger(updateId)) return;
   await env.DB.prepare("DELETE FROM processed_updates WHERE update_id = ?").bind(updateId).run();
@@ -287,11 +301,15 @@ async function extractAndSaveMemories(env, userId, userText) {
     "用户消息：", userText
   ].join("\n");
   try {
-    const result = await env.AI.run("@cf/qwen/qwen3.8-27b", {
-      messages: [{ role: "system", content: "严格遵守 JSON 输出格式，不要补充说明。" }, { role: "user", content: prompt }],
-      temperature: 0,
-      max_tokens: 400
-    });
+    const result = await withTimeout(
+      env.AI.run("@cf/qwen/qwen3.8-27b", {
+        messages: [{ role: "system", content: "严格遵守 JSON 输出格式，不要补充说明。" }, { role: "user", content: prompt }],
+        temperature: 0,
+        max_tokens: 400
+      }),
+      8000,
+      "Automatic memory extraction timed out after 8000ms"
+    );
     const raw = result?.response || result?.choices?.[0]?.message?.content || "[]";
     const jsonText = raw.slice(raw.indexOf("["), raw.lastIndexOf("]") + 1);
     const items = JSON.parse(jsonText);
@@ -451,6 +469,7 @@ export default {
         String(incomingMessage.from?.id) !== String(env.OWNER_TELEGRAM_ID)) {
       return json({ ok: true, ignored: true });
     }
+    let updateClaimed = false;
     try {
       await ensureAssistantTables(env);
       if (update.update_id !== undefined) {
@@ -458,24 +477,31 @@ export default {
           "INSERT OR IGNORE INTO processed_updates (update_id, created_at) VALUES (?, ?)"
         ).bind(update.update_id, Date.now()).run();
         if (inserted.meta?.changes === 0) return json({ ok: true, duplicate: true });
+        updateClaimed = true;
       }
       await handleMessage(env, incomingMessage, ctx);
       return json({ ok: true });
     } catch (error) {
       console.error("AI Chief update failed:", error?.message || "unknown");
-      // Release the deduplication claim so Telegram can retry this failed update.
-      try {
-        if (update.update_id !== undefined) await releaseProcessedUpdate(env, update.update_id);
-      } catch (releaseError) {
-        console.error("Failed to release update claim:", releaseError?.message || "unknown");
+      // Once claimed, keep the update ID so Telegram retries cannot trigger a second paid/limited inference.
+      if (!updateClaimed && update.update_id !== undefined) {
+        try {
+          await releaseProcessedUpdate(env, update.update_id);
+        } catch (releaseError) {
+          console.error("Failed to release update claim:", releaseError?.message || "unknown");
+        }
       }
       try {
         const chatId = update.message?.chat?.id;
         if (chatId && String(update.message?.from?.id) === String(env.OWNER_TELEGRAM_ID)) {
-          await sendText(env, chatId, "刚才处理消息时遇到故障，任务没有确认完成。Telegram 将尝试重新投递；如果没有恢复，请稍后重试。");
+          await sendText(env, chatId, updateClaimed
+            ? "本次消息处理遇到故障。为避免 Telegram 重试造成重复模型调用，这条消息不会自动再次执行；请确认是否收到完整答复，如没有，请手动重新发送原消息。"
+            : "刚才处理消息时遇到故障，尚未开始处理。请稍后重试。");
         }
       } catch {}
-      return json({ ok: false, error: "update_processing_failed" }, 500);
+      return updateClaimed
+        ? json({ ok: true, processed_with_error: true })
+        : json({ ok: false, error: "update_processing_failed" }, 500);
     }
   },
 };

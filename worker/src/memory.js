@@ -67,6 +67,16 @@ export async function upsertMemory(env, userId, category, key, content, source =
   `).bind(String(userId), safeCategory, safeKey, safeContent, safeSource, now, now).run();
 }
 
+export async function updateMemoryContent(env, userId, memoryId, content) {
+  const id = Number(memoryId);
+  const safeContent = cleanText(content, 2000);
+  if (!Number.isSafeInteger(id) || id <= 0 || !safeContent || !isSafeMemoryContent(safeContent)) return 0;
+  const result = await env.DB.prepare(
+    "UPDATE user_memory_items SET content = ?, source = 'user', updated_at = ? WHERE id = ? AND telegram_user_id = ?"
+  ).bind(safeContent, Date.now(), id, String(userId)).run();
+  return result.meta?.changes || 0;
+}
+
 export async function deleteMemory(env, userId, memoryId) {
   const id = Number(memoryId);
   if (!Number.isSafeInteger(id) || id <= 0) return 0;

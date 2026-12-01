@@ -12,3 +12,6 @@ database_id = "de74b13b-3d3b-4f43-b4bc-2d2568215a55"
 
 [ai]
 binding = "AI"
+
+[vars]
+JARVIS_ENVIRONMENT = "preview"

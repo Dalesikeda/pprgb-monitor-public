@@ -2,9 +2,6 @@ name: Deploy AI Chief Preview Worker
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feature/jarvis-task-management
 
 permissions:
   contents: read

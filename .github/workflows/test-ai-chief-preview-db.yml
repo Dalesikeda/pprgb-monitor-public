@@ -33,14 +33,7 @@ jobs:
           npx wrangler d1 execute ai-chief-preview-db --remote --file=./schema.sql --config=./wrangler.preview.toml
           npx wrangler d1 execute ai-chief-preview-db --remote --file=./test/preview-db-smoke.sql --config=./wrangler.preview.toml
 
-      - name: Deploy isolated Preview Worker
-        working-directory: worker
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy --config=wrangler.preview.toml
-
-      - name: Verify live Preview Worker D1 binding
+      - name: Provision temporary diagnostic secret and deploy Preview Worker
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -50,8 +43,25 @@ jobs:
           DIAG_SECRET="$(openssl rand -hex 32)"
           echo "::add-mask::$DIAG_SECRET"
           printf '%s' "$DIAG_SECRET" | npx wrangler secret put PREVIEW_DIAGNOSTIC_SECRET --config=wrangler.preview.toml
-          curl --fail-with-body --silent --show-error \
-            -X POST \
-            -H "Authorization: Bearer $DIAG_SECRET" \
-            -H "Content-Type: application/json" \
-            "https://my-personal-ai-chief-preview.a627650480.workers.dev/__preview/db-check"
+          # Deploy after provisioning the secret so the active Preview version
+          # is guaranteed to include the secret binding.
+          npx wrangler deploy --config=wrangler.preview.toml
+
+          VERIFIED=0
+          for attempt in $(seq 1 10); do
+            if RESPONSE="$(curl --silent --show-error --fail-with-body \
+              -X POST \
+              -H "Authorization: Bearer $DIAG_SECRET" \
+              -H "Content-Type: application/json" \
+              "https://my-personal-ai-chief-preview.a627650480.workers.dev/__preview/db-check" 2>&1)"; then
+              echo "$RESPONSE"
+              VERIFIED=1
+              break
+            fi
+            echo "Preview diagnostic attempt $attempt did not pass; waiting for deployment propagation."
+            sleep 3
+          done
+          if [ "$VERIFIED" -ne 1 ]; then
+            echo "::error::Preview Worker D1 runtime diagnostic failed after retries."
+            exit 1
+          fi

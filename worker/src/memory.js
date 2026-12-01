@@ -9,11 +9,11 @@ const SENSITIVE_PATTERNS = [
   /api[_ -]?key/i,
   /bot[_ -]?token/i,
   /password|passwd|验证码|短信码|助记词|私钥|seed phrase|recovery phrase|secret key/i,
-  /\\bsk-[A-Za-z0-9_-]{16,}\\b/i,
-  /\\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\\b/i,
-  /\\b\\d{7,12}:[A-Za-z0-9_-]{20,}\\b/,
+  /\bsk-[A-Za-z0-9_-]{16,}\b/i,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/i,
+  /\b\d{7,12}:[A-Za-z0-9_-]{20,}\b/,
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/i,
-  /\\bbearer\\s+[A-Za-z0-9._~+/-]{20,}/i,
+  /\bbearer\s+[A-Za-z0-9._~+/-]{20,}/i,
 ];
 
 function cleanText(value, maxLength = 2000) {
@@ -73,7 +73,7 @@ export async function upsertMemory(env, userId, category, key, content, source =
 }
 
 export async function updateMemoryContent(env, userId, memoryId, content) {
-  if (!/^\\d+$/.test(String(memoryId ?? ""))) return 0;
+  if (!/^\d+$/.test(String(memoryId ?? ""))) return 0;
   const id = Number(memoryId);
   const safeContent = cleanText(content, 2000);
   if (!Number.isSafeInteger(id) || id <= 0 || !safeContent || !isSafeMemoryContent(safeContent)) return 0;
@@ -84,7 +84,7 @@ export async function updateMemoryContent(env, userId, memoryId, content) {
 }
 
 export async function deleteMemory(env, userId, memoryId) {
-  if (!/^\\d+$/.test(String(memoryId ?? ""))) return 0;
+  if (!/^\d+$/.test(String(memoryId ?? ""))) return 0;
   const id = Number(memoryId);
   if (!Number.isSafeInteger(id) || id <= 0) return 0;
   const result = await env.DB.prepare(

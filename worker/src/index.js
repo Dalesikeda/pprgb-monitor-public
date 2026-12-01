@@ -44,27 +44,19 @@ async function getHistory(env, userId) {
 }
 
 async function askModel(env, userId, text) {
-  if (!env.AI_API_KEY || !env.AI_MODEL) {
-    return "AI 对话模块的服务端密钥尚未配置。Telegram 消息通道已收到消息，但模型服务还未启用。";
+  if (!env.AI) {
+    return "Cloudflare Workers AI 尚未连接。请检查 Worker 的 AI 绑定；现有 OpenAI 配置已保留，但不会自动调用付费 API。";
   }
   const history = await getHistory(env, userId);
-  const response = await fetch(env.AI_API_BASE || "https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "authorization": `Bearer ${env.AI_API_KEY}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model: env.AI_MODEL,
-      messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
-      temperature: 0.4,
-    }),
-    signal: AbortSignal.timeout(25000),
+  const result = await env.AI.run("@cf/qwen/qwen3.8-27b", {
+    messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
+    temperature: 0.4,
+    max_tokens: 1200,
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(`Model API returned HTTP ${response.status}: ${data.error?.message || "unknown error"}`);
-  const answer = data.choices?.[0]?.message?.content;
-  if (!answer || typeof answer !== "string") throw new Error("Model API returned an empty response");
+  const answer = result?.response || result?.choices?.[0]?.message?.content;
+  if (!answer || typeof answer !== "string") {
+    throw new Error("Workers AI returned an empty response");
+  }
   return answer.trim();
 }
 
@@ -85,7 +77,7 @@ async function handleMessage(env, message) {
     return;
   }
   if (text.startsWith("/status")) {
-    await sendText(env, chatId, "Telegram 接收服务：在线\nAI 模型： " + (env.AI_API_KEY && env.AI_MODEL ? "已配置" : "待配置") + "\nPPRGB / 商业 / 邮件日历工具：尚未接入到 AI 总管。");
+    await sendText(env, chatId, "Telegram 接收服务：在线\nAI 模型： " + (env.AI ? "Cloudflare Workers AI 已连接（Qwen 3.8 27B）" : "待配置") + "\nOpenAI 备用配置：已保留，不会自动调用付费 API\nPPRGB / 商业 / 邮件日历工具：尚未接入到 AI 总管。");
     return;
   }
   if (/^\/(today|market|money|research|tasks)(\s|$)/.test(text)) {

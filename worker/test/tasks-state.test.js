@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveTaskTransition, withTimeout } from "../src/index.js";
+import { resolveTaskTransition, withTimeout, cleanupProcessedUpdates } from "../src/index.js";
 
 test("task transitions follow the allowed lifecycle", () => {
   assert.deepEqual(resolveTaskTransition("pending", "task_start"), {
@@ -40,4 +40,39 @@ test("withTimeout rejects a stalled operation with a clear timeout error", async
     () => withTimeout(new Promise(() => {}), 10, "mock operation timed out"),
     /mock operation timed out/,
   );
+});
+
+
+test("cleanupProcessedUpdates deletes only claims older than the seven-day retention window", async () => {
+  const now = 1_800_000_000_000;
+  let capturedSql = "";
+  let capturedCutoff;
+  const env = {
+    DB: {
+      prepare(sql) {
+        capturedSql = sql;
+        return {
+          bind(value) {
+            capturedCutoff = value;
+            return { async run() { return { meta: { changes: 3 } }; } };
+          },
+        };
+      },
+    },
+  };
+
+  assert.equal(await cleanupProcessedUpdates(env, now), 3);
+  assert.match(capturedSql, /DELETE FROM processed_updates WHERE created_at < \\?/);
+  assert.equal(capturedCutoff, now - 7 * 24 * 60 * 60 * 1000);
+});
+
+test("cleanupProcessedUpdates reports zero when no expired claims are removed", async () => {
+  const env = {
+    DB: {
+      prepare() {
+        return { bind() { return { async run() { return { meta: { changes: 0 } }; } }; } };
+      },
+    },
+  };
+  assert.equal(await cleanupProcessedUpdates(env, 1_800_000_000_000), 0);
 });

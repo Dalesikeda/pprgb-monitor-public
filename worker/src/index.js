@@ -385,7 +385,12 @@ export default {
       if (request.method !== "POST") return new Response("Not found", { status: 404 });
       const expected = env.PREVIEW_DIAGNOSTIC_SECRET;
       const supplied = request.headers.get("Authorization") || "";
-      if (!expected || supplied !== "Bearer " + expected) {
+      // The diagnostic is usable only on the isolated Preview deployment.
+      // Production has no preview marker or diagnostic secret and returns 404.
+      if (env.JARVIS_ENVIRONMENT !== "preview" || !expected) {
+        return new Response("Not found", { status: 404 });
+      }
+      if (supplied !== "Bearer " + expected) {
         return new Response("Unauthorized", { status: 401 });
       }
       const probeId = crypto.randomUUID();

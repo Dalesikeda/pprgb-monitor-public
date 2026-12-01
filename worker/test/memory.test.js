@@ -145,3 +145,41 @@ test("bootstraps every D1 table before webhook operations", async () => {
   assert.ok(statements.some(sql => sql.includes("idx_tasks_user_updated")));
   assert.ok(statements.some(sql => sql.includes("idx_conversation_user_id")));
 });
+
+test("rejects common API, GitHub, Telegram, bearer and private-key credentials", () => {
+  const secrets = [
+    "sk-1234567890abcdefghijklmnop",
+    "ghp_123456789012345678901234567890123456",
+    "github_pat_123456789012345678901234567890",
+    "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+    "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345",
+    "-----BEGIN PRIVATE KEY-----",
+  ];
+  for (const value of secrets) {
+    assert.equal(isSafeMemoryContent(value), false, "should reject: " + value.slice(0, 12));
+  }
+});
+
+test("rejects malformed numeric memory IDs rather than coercing them", async () => {
+  const env = { DB: createDb() };
+  await upsertMemory(env, 101, "preference", "语言", "偏好中文");
+  const row = (await listMemories(env, 101))[0];
+  assert.equal(await updateMemoryContent(env, 101, "1e0", "不应修改"), 0);
+  assert.equal(await updateMemoryContent(env, 101, "0x1", "不应修改"), 0);
+  assert.equal(await deleteMemory(env, 101, "1.0"), 0);
+  assert.equal((await listMemories(env, 101))[0].content, "偏好中文");
+});
+
+test("trims and bounds memory fields and normalizes source values", async () => {
+  const env = { DB: createDb() };
+  await upsertMemory(env, 101, " preference ", "  language  ", "  Chinese  ", "unexpected");
+  const [row] = await listMemories(env, 101);
+  assert.equal(row.category, "preference");
+  assert.equal(row.memory_key, "language");
+  assert.equal(row.content, "Chinese");
+  assert.equal(row.source, "user");
+  await assert.rejects(
+    () => upsertMemory(env, 101, "unknown", "key", "value"),
+    /Invalid memory category/,
+  );
+});

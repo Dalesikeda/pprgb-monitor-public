@@ -70,7 +70,7 @@ async function askModel(env, userId, text) {
   if (!env.AI) return { answer: "Cloudflare Workers AI 尚未连接。请检查 Worker 的 AI 绑定；现有 OpenAI 配置已保留，但不会自动调用付费 API。", usageText: "" };
   const history = await getHistory(env, userId);
   const memories = await getMemories(env, userId);
-  const memoryText = memories.length ? "\\n\\n用户长期记忆（用户主动保存）：\\n" + memories.map(m => "- " + m.content).join("\\n") : "";
+  const memoryText = memories.length ? "\n\n用户长期记忆（用户主动保存）：\n" + memories.map(m => "- " + m.content).join("\n") : "";
   const messages = [{ role: "system", content: SYSTEM_PROMPT + memoryText }, ...history];
   const result = await env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, max_tokens: 1200 });
   const raw = result?.response || result?.choices?.[0]?.message?.content;
@@ -82,11 +82,11 @@ async function askModel(env, userId, text) {
   const output = real ? usage.completion_tokens : Math.ceil(answer.length / 4);
   const neurons = Math.ceil(input * 40909 / 1000000 + output * 290909 / 1000000);
   const total = await saveUsage(env, userId, input, output, neurons);
-  const usageText = "\\n\\n📊 贾维斯本次用量\\n" +
-    (real ? "Token 数：模型返回的用量数据" : "Token 数：按文本长度估算，非模型实测") + "\\n" +
-    "输入：" + input + "｜输出：" + output + "\\n本次估算消耗：" + neurons + " Neurons\\n" +
-    "今日累计估算：" + total.estimated_neurons + " Neurons\\n免费额度参考：10,000 Neurons/天\\n" +
-    "贾维斯估算剩余：" + Math.max(0, 10000 - total.estimated_neurons) + " Neurons\\n" +
+  const usageText = "\n\n📊 贾维斯本次用量\n" +
+    (real ? "Token 数：模型返回的用量数据" : "Token 数：按文本长度估算，非模型实测") + "\n" +
+    "输入：" + input + "｜输出：" + output + "\n本次估算消耗：" + neurons + " Neurons\n" +
+    "今日累计估算：" + total.estimated_neurons + " Neurons\n免费额度参考：10,000 Neurons/天\n" +
+    "贾维斯估算剩余：" + Math.max(0, 10000 - total.estimated_neurons) + " Neurons\n" +
     "说明：仅统计贾维斯；不是 Cloudflare 账户实时余额。";
   return { answer, usageText };
 }
@@ -103,7 +103,7 @@ async function handleMessage(env, message) {
     return;
   }
   if (text.startsWith("/help")) {
-    await sendText(env, chatId, "AI 总管指令：\n/today 今日简报\n/status 系统状态\n/market 投资监控（接入中）\n/money 盈利项目（接入中）\n/research 研究任务\n/tasks 任务列表（接入中）\n\n普通中文消息可直接对话。涉及资金、付费或对外操作必须逐项审批。");
+    await sendText(env, chatId, "AI 总管指令：\n/today 今日简报\n/status 系统状态\n/market 投资监控（接入中）\n/money 盈利项目（接入中）\n/research 研究任务\n/tasks 任务列表（接入中）\n/remember 内容：保存长期记忆\n/memories：查看长期记忆\n/forget 关键词：删除匹配记忆\n/usage：查看今日用量\n\n普通中文消息可直接对话。涉及资金、付费或对外操作必须逐项审批。");
     return;
   }
   if (text.startsWith("/remember ")) {
@@ -114,7 +114,7 @@ async function handleMessage(env, message) {
   }
   if (text === "/memories") {
     const memories = await getMemories(env, userId);
-    await sendText(env, chatId, memories.length ? "你的长期记忆：\\n" + memories.map((m,i) => (i+1)+". "+m.content).join("\\n") : "目前还没有长期记忆。发送 /remember 内容 来保存。"); return;
+    await sendText(env, chatId, memories.length ? "你的长期记忆：\n" + memories.map((m,i) => (i+1)+". "+m.content).join("\n") : "目前还没有长期记忆。发送 /remember 内容 来保存。"); return;
   }
   if (text.startsWith("/forget ")) {
     const keyword = text.slice(8).trim();
@@ -124,7 +124,7 @@ async function handleMessage(env, message) {
   }
   if (text === "/usage") {
     const u = await getUsageToday(env, userId);
-    await sendText(env, chatId, "📊 今日贾维斯用量（北京时间）\\n请求次数："+u.requests+"\\n输入 Token："+u.input_tokens+"\\n输出 Token："+u.output_tokens+"\\n累计估算："+u.estimated_neurons+" Neurons\\n免费额度参考：10,000 Neurons/天\\n贾维斯估算剩余："+Math.max(0,10000-u.estimated_neurons)+" Neurons\\n注意：不是 Cloudflare 账户实时余额。"); return;
+    await sendText(env, chatId, "📊 今日贾维斯用量（北京时间）\n请求次数："+u.requests+"\n输入 Token："+u.input_tokens+"\n输出 Token："+u.output_tokens+"\n累计估算："+u.estimated_neurons+" Neurons\n免费额度参考：10,000 Neurons/天\n贾维斯估算剩余："+Math.max(0,10000-u.estimated_neurons)+" Neurons\n注意：不是 Cloudflare 账户实时余额。"); return;
   }
   if (text.startsWith("/status")) {
     await sendText(env, chatId, "Telegram 接收服务：在线\nAI 模型： " + (env.AI ? "Cloudflare Workers AI 已连接（Qwen 3.8 27B）" : "待配置") + "\nOpenAI 备用配置：已保留，不会自动调用付费 API\nPPRGB / 商业 / 邮件日历工具：尚未接入到 AI 总管。");

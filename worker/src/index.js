@@ -237,11 +237,28 @@ async function getHistory(env, userId) {
 
 async function askModel(env, userId, text) {
   if (!env.AI) return { answer: "Cloudflare Workers AI 尚未连接。请检查 Worker 的 AI 绑定；现有 OpenAI 配置已保留，但不会自动调用付费 API。", usageText: "" };
+  const phaseStartedAt = Date.now();
+  console.log("AI phase: loading conversation history", { userId: String(userId) });
   const history = await getHistory(env, userId);
+  console.log("AI phase: loading memories", { userId: String(userId), durationMs: Date.now() - phaseStartedAt });
   const memories = await getMemories(env, userId);
   const memoryText = await buildMemoryContext(env, userId, 30) + (memories.length ? "\n\n历史手动记忆：\n" + memories.filter(m => String(m.id).startsWith("l")).map(m => "- " + m.content).join("\n") : "");
   const messages = [{ role: "system", content: SYSTEM_PROMPT + memoryText }, ...history];
-  const result = await env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, max_tokens: 3000 });
+  console.log("AI phase: invoking Workers AI", { userId: String(userId), historyMessages: history.length, promptChars: messages.reduce((n, m) => n + String(m.content || "").length, 0) });
+  const modelStartedAt = Date.now();
+  let timeoutId;
+  let result;
+  try {
+    result = await Promise.race([
+      env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, max_tokens: 3000 }),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error("Workers AI inference timed out after 25000ms")), 25000);
+      }),
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+  console.log("AI phase: Workers AI returned", { userId: String(userId), durationMs: Date.now() - modelStartedAt });
   const raw = result?.response || result?.choices?.[0]?.message?.content;
   if (!raw || typeof raw !== "string") throw new Error("Workers AI returned an empty response");
   const answer = raw.trim();

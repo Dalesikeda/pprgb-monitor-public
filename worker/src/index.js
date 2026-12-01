@@ -241,7 +241,7 @@ async function askModel(env, userId, text) {
   const memories = await getMemories(env, userId);
   const memoryText = await buildMemoryContext(env, userId, 30) + (memories.length ? "\n\n历史手动记忆：\n" + memories.filter(m => String(m.id).startsWith("l")).map(m => "- " + m.content).join("\n") : "");
   const messages = [{ role: "system", content: SYSTEM_PROMPT + memoryText }, ...history];
-  const result = await env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, max_tokens: 1800 });
+  const result = await env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, max_tokens: 3000 });
   const raw = result?.response || result?.choices?.[0]?.message?.content;
   if (!raw || typeof raw !== "string") throw new Error("Workers AI returned an empty response");
   const answer = raw.trim();

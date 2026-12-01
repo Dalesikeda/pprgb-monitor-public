@@ -2,6 +2,9 @@ name: Deploy AI Chief Preview Worker
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - fix/jarvis-memory-capability-prompt
 
 permissions:
   contents: read
@@ -13,7 +16,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: feature/jarvis-task-management
+          ref: ${{ github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

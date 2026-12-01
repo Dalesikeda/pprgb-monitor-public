@@ -95,6 +95,17 @@ function parseTaskId(value) {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+export function resolveTaskTransition(currentStatus, command, note = "") {
+  const rules = {
+    task_start: { from: ["pending"], status: "in_progress", result: undefined },
+    task_done: { from: ["in_progress"], status: "completed", result: note.trim() || "用户标记为已完成（未提供结果说明）" },
+    task_fail: { from: ["in_progress"], status: "failed", result: note.trim() || "用户标记为失败（未提供原因）" },
+    task_reopen: { from: ["completed", "failed"], status: "pending", result: null },
+  };
+  const rule = rules[command];
+  return rule && rule.from.includes(currentStatus) ? { status: rule.status, result: rule.result } : null;
+}
+
 async function handleTaskCommand(env, chatId, userId, text) {
   const ownerId = String(userId);
 
@@ -176,30 +187,23 @@ async function handleTaskCommand(env, chatId, userId, text) {
       await sendText(env, chatId, "没有找到属于你的这项任务。");
       return true;
     }
+    const transition = resolveTaskTransition(task.status, command, note);
+    if (!transition) {
+      await sendText(env, chatId, "当前任务状态不允许执行此操作。\n待处理 → /task_start\n执行中 → /task_done 或 /task_fail\n已完成/失败 → /task_reopen");
+      return true;
+    }
     const now = Date.now();
-    let status, resultValue;
-    if (command === "task_start") {
-      status = "in_progress";
-      resultValue = undefined;
-    } else if (command === "task_done") {
-      status = "completed";
-      resultValue = note.trim() || "用户标记为已完成（未提供结果说明）";
-    } else if (command === "task_fail") {
-      status = "failed";
-      resultValue = note.trim() || "用户标记为失败（未提供原因）";
-    } else {
-      status = "pending";
-      resultValue = null;
+    const update = transition.result === undefined
+      ? await env.DB.prepare("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND telegram_user_id = ? AND status = ?")
+          .bind(transition.status, now, id, ownerId, task.status).run()
+      : await env.DB.prepare("UPDATE tasks SET status = ?, result = ?, updated_at = ? WHERE id = ? AND telegram_user_id = ? AND status = ?")
+          .bind(transition.status, transition.result, now, id, ownerId, task.status).run();
+    if (!update.meta?.changes) {
+      await sendText(env, chatId, "任务状态刚刚发生变化，请重新查看任务后再操作。");
+      return true;
     }
-    if (resultValue === undefined) {
-      await env.DB.prepare("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND telegram_user_id = ?")
-        .bind(status, now, id, ownerId).run();
-    } else {
-      await env.DB.prepare("UPDATE tasks SET status = ?, result = ?, updated_at = ? WHERE id = ? AND telegram_user_id = ?")
-        .bind(status, resultValue, now, id, ownerId).run();
-    }
-    await sendText(env, chatId, "任务 #" + id + " 已更新为：" + TASK_STATUS_LABELS[status] +
-      (resultValue ? "\n记录：" + resultValue : ""));
+    await sendText(env, chatId, "任务 #" + id + " 已更新为：" + TASK_STATUS_LABELS[transition.status] +
+      (transition.result ? "\n记录：" + transition.result : ""));
     return true;
   }
 

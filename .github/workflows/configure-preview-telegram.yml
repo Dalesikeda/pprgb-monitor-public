@@ -52,5 +52,9 @@ jobs:
             --data-urlencode "secret_token=${PREVIEW_TELEGRAM_WEBHOOK_SECRET}" \
             --data-urlencode 'allowed_updates=["message"]')"
 
-          echo "$RESPONSE" | jq -e '.ok == true and .result.url == "https://my-personal-ai-chief-preview.a627650480.workers.dev/telegram/webhook"' >/dev/null
-          echo "Preview Telegram webhook configured successfully."
+          echo "$RESPONSE" | jq -e '.ok == true and .result == true' >/dev/null
+
+          INFO="$(curl --silent --show-error --fail-with-body \
+            "https://api.telegram.org/bot${PREVIEW_TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          echo "$INFO" | jq -e --arg url "$WEBHOOK_URL" '.ok == true and .result.url == $url' >/dev/null
+          echo "Preview Telegram webhook configured and verified successfully."

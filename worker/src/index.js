@@ -248,7 +248,7 @@ async function extractAndSaveMemories(env, userId, userText) {
   const prompt = [
     "你是长期记忆提取器。只提取用户明确表达、未来对话确实有帮助且可能长期有效的信息。",
     "类别只能是 preference、project、rule、contact。不要提取临时问题、猜测、敏感信息、密码、密钥、验证码、金融账户凭证。",
-    "只输出 JSON 数组，不要 Markdown。最多 3 条。格式：[{\\"category\\":\\"preference\\",\\"key\\":\\"回答语言\\",\\"content\\":\\"偏好使用中文\\",\\"confidence\\":0.9}]",
+    "只输出 JSON 数组，不要 Markdown。最多 3 条。每条必须包含 category、key、content、confidence 四个字段；confidence 为 0 到 1 的数字。",
     "若无值得保存内容，输出 []。",
     "用户消息：", userText
   ].join("\n");
@@ -263,8 +263,11 @@ async function extractAndSaveMemories(env, userId, userText) {
     const items = JSON.parse(jsonText);
     if (!Array.isArray(items)) return;
     for (const item of items.slice(0, 3)) {
-      if (!["preference", "project", "rule", "contact"].includes(item.category)) continue;
-      if (Number(item.confidence) < 0.8 || !isSafeMemoryContent(item.content)) continue;
+      if (!item || !["preference", "project", "rule", "contact"].includes(item.category)) continue;
+      if (typeof item.key !== "string" || typeof item.content !== "string") continue;
+      const confidence = Number(item.confidence);
+      if (!Number.isFinite(confidence) || confidence < 0.8) continue;
+      if (!isSafeMemoryContent(item.key) || !isSafeMemoryContent(item.content)) continue;
       await upsertMemory(env, userId, item.category, item.key, item.content, "automatic");
     }
   } catch (error) {

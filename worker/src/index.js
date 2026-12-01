@@ -250,7 +250,7 @@ async function askModel(env, userId, text) {
   let result;
   try {
     result = await Promise.race([
-      env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, max_tokens: 3000 }),
+      env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, reasoning_effort: "low", max_completion_tokens: 3000 }),
       new Promise((_, reject) => {
         timeoutId = setTimeout(() => reject(new Error("Workers AI inference timed out after 25000ms")), 25000);
       }),

@@ -36,6 +36,29 @@ async function remember(env, userId, role, content) {
   ).bind(String(userId), role, content.slice(0, 12000), Date.now()).run();
 }
 
+async function ensureAssistantTables(env) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memories (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)").run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_memories_user ON user_memories(telegram_user_id, id DESC)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS ai_usage_daily (usage_date TEXT NOT NULL, telegram_user_id TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, estimated_neurons INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (usage_date, telegram_user_id))").run();
+}
+async function getMemories(env, userId) {
+  const r = await env.DB.prepare("SELECT id, content FROM user_memories WHERE telegram_user_id = ? ORDER BY id DESC LIMIT 20").bind(String(userId)).all();
+  return (r.results || []).reverse();
+}
+function beijingDate() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+async function saveUsage(env, userId, input, output, neurons) {
+  const date = beijingDate();
+  await env.DB.prepare("INSERT INTO ai_usage_daily (usage_date, telegram_user_id, input_tokens, output_tokens, estimated_neurons, requests) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT(usage_date, telegram_user_id) DO UPDATE SET input_tokens=input_tokens+excluded.input_tokens, output_tokens=output_tokens+excluded.output_tokens, estimated_neurons=estimated_neurons+excluded.estimated_neurons, requests=requests+1")
+    .bind(date, String(userId), input, output, neurons).run();
+  return await env.DB.prepare("SELECT input_tokens, output_tokens, estimated_neurons, requests FROM ai_usage_daily WHERE usage_date = ? AND telegram_user_id = ?").bind(date, String(userId)).first();
+}
+async function getUsageToday(env, userId) {
+  return await env.DB.prepare("SELECT input_tokens, output_tokens, estimated_neurons, requests FROM ai_usage_daily WHERE usage_date = ? AND telegram_user_id = ?").bind(beijingDate(), String(userId)).first()
+    || { input_tokens: 0, output_tokens: 0, estimated_neurons: 0, requests: 0 };
+}
+
 async function getHistory(env, userId) {
   const result = await env.DB.prepare(
     "SELECT role, content FROM conversation_messages WHERE telegram_user_id = ? ORDER BY id DESC LIMIT 12"
@@ -44,22 +67,29 @@ async function getHistory(env, userId) {
 }
 
 async function askModel(env, userId, text) {
-  if (!env.AI) {
-    return "Cloudflare Workers AI 尚未连接。请检查 Worker 的 AI 绑定；现有 OpenAI 配置已保留，但不会自动调用付费 API。";
-  }
+  if (!env.AI) return { answer: "Cloudflare Workers AI 尚未连接。请检查 Worker 的 AI 绑定；现有 OpenAI 配置已保留，但不会自动调用付费 API。", usageText: "" };
   const history = await getHistory(env, userId);
-  const result = await env.AI.run("@cf/qwen/qwen3.8-27b", {
-    messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
-    temperature: 0.4,
-    max_tokens: 1200,
-  });
-  const answer = result?.response || result?.choices?.[0]?.message?.content;
-  if (!answer || typeof answer !== "string") {
-    throw new Error("Workers AI returned an empty response");
-  }
-  return answer.trim();
+  const memories = await getMemories(env, userId);
+  const memoryText = memories.length ? "\\n\\n用户长期记忆（用户主动保存）：\\n" + memories.map(m => "- " + m.content).join("\\n") : "";
+  const messages = [{ role: "system", content: SYSTEM_PROMPT + memoryText }, ...history];
+  const result = await env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, max_tokens: 1200 });
+  const raw = result?.response || result?.choices?.[0]?.message?.content;
+  if (!raw || typeof raw !== "string") throw new Error("Workers AI returned an empty response");
+  const answer = raw.trim();
+  const usage = result?.usage || result?.meta?.usage || {};
+  const real = Number.isFinite(usage.prompt_tokens) && Number.isFinite(usage.completion_tokens);
+  const input = real ? usage.prompt_tokens : Math.ceil(messages.reduce((n, m) => n + String(m.content || "").length, 0) / 4);
+  const output = real ? usage.completion_tokens : Math.ceil(answer.length / 4);
+  const neurons = Math.ceil(input * 40909 / 1000000 + output * 290909 / 1000000);
+  const total = await saveUsage(env, userId, input, output, neurons);
+  const usageText = "\\n\\n📊 贾维斯本次用量\\n" +
+    (real ? "Token 数：模型返回的用量数据" : "Token 数：按文本长度估算，非模型实测") + "\\n" +
+    "输入：" + input + "｜输出：" + output + "\\n本次估算消耗：" + neurons + " Neurons\\n" +
+    "今日累计估算：" + total.estimated_neurons + " Neurons\\n免费额度参考：10,000 Neurons/天\\n" +
+    "贾维斯估算剩余：" + Math.max(0, 10000 - total.estimated_neurons) + " Neurons\\n" +
+    "说明：仅统计贾维斯；不是 Cloudflare 账户实时余额。";
+  return { answer, usageText };
 }
-
 async function handleMessage(env, message) {
   const chatId = message.chat?.id;
   const userId = message.from?.id;
@@ -76,6 +106,26 @@ async function handleMessage(env, message) {
     await sendText(env, chatId, "AI 总管指令：\n/today 今日简报\n/status 系统状态\n/market 投资监控（接入中）\n/money 盈利项目（接入中）\n/research 研究任务\n/tasks 任务列表（接入中）\n\n普通中文消息可直接对话。涉及资金、付费或对外操作必须逐项审批。");
     return;
   }
+  if (text.startsWith("/remember ")) {
+    const content = text.slice(10).trim();
+    if (!content) { await sendText(env, chatId, "请在 /remember 后面写下要保存的内容。"); return; }
+    await env.DB.prepare("INSERT INTO user_memories (telegram_user_id, content, created_at) VALUES (?, ?, ?)").bind(String(userId), content.slice(0, 2000), Date.now()).run();
+    await sendText(env, chatId, "已保存这条长期记忆。用 /memories 查看，或 /forget 关键词 删除。"); return;
+  }
+  if (text === "/memories") {
+    const memories = await getMemories(env, userId);
+    await sendText(env, chatId, memories.length ? "你的长期记忆：\\n" + memories.map((m,i) => (i+1)+". "+m.content).join("\\n") : "目前还没有长期记忆。发送 /remember 内容 来保存。"); return;
+  }
+  if (text.startsWith("/forget ")) {
+    const keyword = text.slice(8).trim();
+    if (!keyword) { await sendText(env, chatId, "请在 /forget 后面填写关键词。"); return; }
+    const r = await env.DB.prepare("DELETE FROM user_memories WHERE telegram_user_id = ? AND instr(content, ?) > 0").bind(String(userId), keyword).run();
+    await sendText(env, chatId, "已删除匹配记忆 " + (r.meta?.changes || 0) + " 条。"); return;
+  }
+  if (text === "/usage") {
+    const u = await getUsageToday(env, userId);
+    await sendText(env, chatId, "📊 今日贾维斯用量（北京时间）\\n请求次数："+u.requests+"\\n输入 Token："+u.input_tokens+"\\n输出 Token："+u.output_tokens+"\\n累计估算："+u.estimated_neurons+" Neurons\\n免费额度参考：10,000 Neurons/天\\n贾维斯估算剩余："+Math.max(0,10000-u.estimated_neurons)+" Neurons\\n注意：不是 Cloudflare 账户实时余额。"); return;
+  }
   if (text.startsWith("/status")) {
     await sendText(env, chatId, "Telegram 接收服务：在线\nAI 模型： " + (env.AI ? "Cloudflare Workers AI 已连接（Qwen 3.8 27B）" : "待配置") + "\nOpenAI 备用配置：已保留，不会自动调用付费 API\nPPRGB / 商业 / 邮件日历工具：尚未接入到 AI 总管。");
     return;
@@ -86,9 +136,9 @@ async function handleMessage(env, message) {
   }
 
   await remember(env, userId, "user", text);
-  const answer = await askModel(env, userId, text);
-  await remember(env, userId, "assistant", answer);
-  await sendText(env, chatId, answer);
+  const result = await askModel(env, userId, text);
+  await remember(env, userId, "assistant", result.answer);
+  await sendText(env, chatId, result.answer + result.usageText);
 }
 
 export default {
@@ -123,6 +173,7 @@ export default {
       if (inserted.meta?.changes === 0) return json({ ok: true, duplicate: true });
     }
     try {
+      await ensureAssistantTables(env);
       await handleMessage(env, incomingMessage);
       return json({ ok: true });
     } catch (error) {

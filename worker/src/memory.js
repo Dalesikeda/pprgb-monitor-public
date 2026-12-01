@@ -88,6 +88,6 @@ export async function deleteMemoriesByKeyword(env, userId, keyword) {
 export async function buildMemoryContext(env, userId, limit = 30) {
   const rows = await listMemories(env, userId, limit);
   if (!rows.length) return "";
-  return "\\n\\n用户长期记忆（按类别整理；仅用于当前用户）：\\n" +
-    rows.map((row) => "- [" + row.category + "] " + row.memory_key + "：" + row.content).join("\\n");
+  return "\n\n用户长期记忆（按类别整理；仅用于当前用户）：\n" +
+    rows.map((row) => "- [" + row.category + "] " + row.memory_key + "：" + row.content).join("\n");
 }

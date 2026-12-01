@@ -40,6 +40,9 @@ async function ensureAssistantTables(env) {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memories (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)").run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_memories_user ON user_memories(telegram_user_id, id DESC)").run();
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS ai_usage_daily (usage_date TEXT NOT NULL, telegram_user_id TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, estimated_neurons INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (usage_date, telegram_user_id))").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_progress','completed','failed')), result TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_tasks_user_status ON tasks(telegram_user_id, status)").run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at)").run();
 }
 async function getMemories(env, userId) {
   const r = await env.DB.prepare("SELECT id, content FROM user_memories WHERE telegram_user_id = ? ORDER BY id DESC LIMIT 20").bind(String(userId)).all();
@@ -57,6 +60,154 @@ async function saveUsage(env, userId, input, output, neurons) {
 async function getUsageToday(env, userId) {
   return await env.DB.prepare("SELECT input_tokens, output_tokens, estimated_neurons, requests FROM ai_usage_daily WHERE usage_date = ? AND telegram_user_id = ?").bind(beijingDate(), String(userId)).first()
     || { input_tokens: 0, output_tokens: 0, estimated_neurons: 0, requests: 0 };
+}
+
+const TASK_STATUS_LABELS = {
+  pending: "待处理",
+  in_progress: "执行中",
+  completed: "已完成",
+  failed: "失败",
+};
+
+function formatBeijingTime(timestamp) {
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(new Date(timestamp));
+}
+
+function parseTaskId(value) {
+  if (!/^\d+$/.test(value || "")) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+async function handleTaskCommand(env, chatId, userId, text) {
+  const ownerId = String(userId);
+
+  if (/^\/tasks(?:@\w+)?(?:\s|$)/.test(text)) {
+    const status = text.replace(/^\/tasks(?:@\w+)?/, "").trim() || "all";
+    if (status !== "all" && !Object.hasOwn(TASK_STATUS_LABELS, status)) {
+      await sendText(env, chatId, "状态参数无效。可用：all、pending、in_progress、completed、failed。");
+      return true;
+    }
+    const query = status === "all"
+      ? "SELECT id, title, description, status, updated_at FROM tasks WHERE telegram_user_id = ? ORDER BY updated_at DESC LIMIT 30"
+      : "SELECT id, title, description, status, updated_at FROM tasks WHERE telegram_user_id = ? AND status = ? ORDER BY updated_at DESC LIMIT 30";
+    const rows = status === "all"
+      ? await env.DB.prepare(query).bind(ownerId).all()
+      : await env.DB.prepare(query).bind(ownerId, status).all();
+    const tasks = rows.results || [];
+    if (!tasks.length) {
+      await sendText(env, chatId, status === "all" ? "目前还没有任务。发送 /task_add 任务标题 | 任务描述 来创建第一项任务。" : "当前状态下没有任务。");
+      return true;
+    }
+    const lines = tasks.map((task) =>
+      "#" + task.id + " [" + TASK_STATUS_LABELS[task.status] + "] " + task.title +
+      (task.description ? "\n   " + task.description.slice(0, 180) : "") +
+      "\n   更新：" + formatBeijingTime(task.updated_at)
+    );
+    await sendText(env, chatId, "任务列表（最多显示 30 条）：\n\n" + lines.join("\n\n") + "\n\n查看详情：/task 任务编号");
+    return true;
+  }
+
+  if (text === "/task_add" || text.startsWith("/task_add ")) {
+    const input = text.slice("/task_add".length).trim();
+    if (!input) {
+      await sendText(env, chatId, "格式：/task_add 任务标题 | 任务描述（描述可省略）");
+      return true;
+    }
+    const separator = input.indexOf("|");
+    const title = (separator >= 0 ? input.slice(0, separator) : input).trim();
+    const description = separator >= 0 ? input.slice(separator + 1).trim() : "";
+    if (!title) {
+      await sendText(env, chatId, "任务标题不能为空。格式：/task_add 任务标题 | 任务描述");
+      return true;
+    }
+    const now = Date.now();
+    const result = await env.DB.prepare(
+      "INSERT INTO tasks (telegram_user_id, title, description, status, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)"
+    ).bind(ownerId, title.slice(0, 300), description.slice(0, 4000), now, now).run();
+    await sendText(env, chatId, "任务已创建。\n编号：#" + result.meta.last_row_id + "\n标题：" + title.slice(0, 300) + "\n状态：待处理");
+    return true;
+  }
+
+  const detailMatch = text.match(/^\/task(?:@\w+)?\s+(\d+)$/);
+  if (detailMatch) {
+    const id = parseTaskId(detailMatch[1]);
+    const task = id ? await env.DB.prepare(
+      "SELECT id, title, description, status, result, created_at, updated_at FROM tasks WHERE id = ? AND telegram_user_id = ?"
+    ).bind(id, ownerId).first() : null;
+    if (!task) await sendText(env, chatId, "没有找到属于你的这项任务。");
+    else {
+      await sendText(env, chatId,
+        "任务详情 #" + task.id + "\n标题：" + task.title +
+        "\n状态：" + TASK_STATUS_LABELS[task.status] +
+        "\n描述：" + (task.description || "无") +
+        "\n结果/备注：" + (task.result || "暂无") +
+        "\n创建时间：" + formatBeijingTime(task.created_at) +
+        "\n更新时间：" + formatBeijingTime(task.updated_at)
+      );
+    }
+    return true;
+  }
+
+  const transitionMatch = text.match(/^\/(task_start|task_done|task_fail|task_reopen)(?:@\w+)?\s+(\d+)(?:\s+([\s\S]*))?$/);
+  if (transitionMatch) {
+    const [, command, rawId, note = ""] = transitionMatch;
+    const id = parseTaskId(rawId);
+    const task = id ? await env.DB.prepare(
+      "SELECT id, status FROM tasks WHERE id = ? AND telegram_user_id = ?"
+    ).bind(id, ownerId).first() : null;
+    if (!task) {
+      await sendText(env, chatId, "没有找到属于你的这项任务。");
+      return true;
+    }
+    const now = Date.now();
+    let status, resultValue;
+    if (command === "task_start") {
+      status = "in_progress";
+      resultValue = undefined;
+    } else if (command === "task_done") {
+      status = "completed";
+      resultValue = note.trim() || "用户标记为已完成（未提供结果说明）";
+    } else if (command === "task_fail") {
+      status = "failed";
+      resultValue = note.trim() || "用户标记为失败（未提供原因）";
+    } else {
+      status = "pending";
+      resultValue = null;
+    }
+    if (resultValue === undefined) {
+      await env.DB.prepare("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND telegram_user_id = ?")
+        .bind(status, now, id, ownerId).run();
+    } else {
+      await env.DB.prepare("UPDATE tasks SET status = ?, result = ?, updated_at = ? WHERE id = ? AND telegram_user_id = ?")
+        .bind(status, resultValue, now, id, ownerId).run();
+    }
+    await sendText(env, chatId, "任务 #" + id + " 已更新为：" + TASK_STATUS_LABELS[status] +
+      (resultValue ? "\n记录：" + resultValue : ""));
+    return true;
+  }
+
+  if (/^\/task(?:@\w+)?(?:\s|$)/.test(text)) {
+    await sendText(env, chatId, "格式：/task 任务编号");
+    return true;
+  }
+  if (/^\/(task_add|task_start|task_done|task_fail|task_reopen)(?:@\w+)?(?:\s|$)/.test(text)) {
+    const command = text.split(/\s/, 1)[0];
+    const examples = {
+      "/task_add": "/task_add 标题 | 描述",
+      "/task_start": "/task_start 任务编号",
+      "/task_done": "/task_done 任务编号 完成结果",
+      "/task_fail": "/task_fail 任务编号 失败原因",
+      "/task_reopen": "/task_reopen 任务编号",
+    };
+    await sendText(env, chatId, "指令格式不正确。\n" + (examples[command] || "请检查任务指令格式。"));
+    return true;
+  }
+  return false;
 }
 
 async function getHistory(env, userId) {
@@ -103,7 +254,7 @@ async function handleMessage(env, message) {
     return;
   }
   if (text.startsWith("/help")) {
-    await sendText(env, chatId, "AI 总管指令：\n/today 今日简报\n/status 系统状态\n/market 投资监控（接入中）\n/money 盈利项目（接入中）\n/research 研究任务\n/tasks 任务列表（接入中）\n/remember 内容：保存长期记忆\n/memories：查看长期记忆\n/forget 关键词：删除匹配记忆\n/usage：查看今日用量\n\n普通中文消息可直接对话。涉及资金、付费或对外操作必须逐项审批。");
+    await sendText(env, chatId, "AI 总管指令：\n/today 今日简报\n/status 系统状态\n/market 投资监控（接入中）\n/money 盈利项目（接入中）\n/research 研究任务\n/tasks [状态] 查看任务列表\n/task_add 标题 | 描述 创建任务\n/task 编号 查看详情\n/task_start 编号 标记执行中\n/task_done 编号 [结果] 标记完成\n/task_fail 编号 [原因] 标记失败\n/task_reopen 编号 重新设为待处理\n/remember 内容：保存长期记忆\n/memories：查看长期记忆\n/forget 关键词：删除匹配记忆\n/usage：查看今日用量\n\n普通中文消息可直接对话。涉及资金、付费或对外操作必须逐项审批。");
     return;
   }
   if (text.startsWith("/remember ")) {
@@ -126,11 +277,13 @@ async function handleMessage(env, message) {
     const u = await getUsageToday(env, userId);
     await sendText(env, chatId, "📊 今日贾维斯用量（北京时间）\n请求次数："+u.requests+"\n输入 Token："+u.input_tokens+"\n输出 Token："+u.output_tokens+"\n累计估算："+u.estimated_neurons+" Neurons\n免费额度参考：10,000 Neurons/天\n贾维斯估算剩余："+Math.max(0,10000-u.estimated_neurons)+" Neurons\n注意：不是 Cloudflare 账户实时余额。"); return;
   }
+  if (await handleTaskCommand(env, chatId, userId, text)) return;
+
   if (text.startsWith("/status")) {
     await sendText(env, chatId, "Telegram 接收服务：在线\nAI 模型： " + (env.AI ? "Cloudflare Workers AI 已连接（Qwen 3.8 27B）" : "待配置") + "\nOpenAI 备用配置：已保留，不会自动调用付费 API\nPPRGB / 商业 / 邮件日历工具：尚未接入到 AI 总管。");
     return;
   }
-  if (/^\/(today|market|money|research|tasks)(\s|$)/.test(text)) {
+  if (/^\/(today|market|money|research)(\s|$)/.test(text)) {
     await sendText(env, chatId, "已收到你的请求。这个专业模块目前尚未接入，暂时不会伪称已完成监控或执行。下一阶段会逐项接入并提供可核验的结果。");
     return;
   }

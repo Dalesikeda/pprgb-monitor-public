@@ -230,7 +230,7 @@ async function handleTaskCommand(env, chatId, userId, text) {
 
 async function getHistory(env, userId) {
   const result = await env.DB.prepare(
-    "SELECT role, content FROM conversation_messages WHERE telegram_user_id = ? ORDER BY id DESC LIMIT 12"
+    "SELECT role, content FROM conversation_messages WHERE telegram_user_id = ? ORDER BY id DESC LIMIT 6"
   ).bind(String(userId)).all();
   return (result.results || []).reverse().map((row) => ({ role: row.role, content: row.content }));
 }
@@ -242,9 +242,9 @@ async function askModel(env, userId, text) {
   const history = await getHistory(env, userId);
   console.log("AI phase: loading memories", { userId: String(userId), durationMs: Date.now() - phaseStartedAt });
   const memories = await getMemories(env, userId);
-  const memoryText = await buildMemoryContext(env, userId, 30) + (memories.length ? "\n\n历史手动记忆：\n" + memories.filter(m => String(m.id).startsWith("l")).map(m => "- " + m.content).join("\n") : "");
+  const memoryText = await buildMemoryContext(env, userId, 12) + (memories.length ? "\n\n历史手动记忆：\n" + memories.filter(m => String(m.id).startsWith("l")).map(m => "- " + m.content).join("\n") : "");
   const messages = [{ role: "system", content: SYSTEM_PROMPT + memoryText }, ...history];
-  console.log("AI phase: invoking Workers AI", { userId: String(userId), historyMessages: history.length, promptChars: messages.reduce((n, m) => n + String(m.content || "").length, 0) });
+  console.log("AI phase: invoking Workers AI", { userId: String(userId), historyMessages: history.length, memoryItems: memories.length, promptChars: messages.reduce((n, m) => n + String(m.content || "").length, 0), maxOutputTokens: 3000 });
   const modelStartedAt = Date.now();
   let timeoutId;
   let result;

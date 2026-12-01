@@ -230,18 +230,35 @@ async function handleTaskCommand(env, chatId, userId, text) {
 
 async function getHistory(env, userId) {
   const result = await env.DB.prepare(
-    "SELECT role, content FROM conversation_messages WHERE telegram_user_id = ? ORDER BY id DESC LIMIT 12"
+    "SELECT role, content FROM conversation_messages WHERE telegram_user_id = ? ORDER BY id DESC LIMIT 6"
   ).bind(String(userId)).all();
   return (result.results || []).reverse().map((row) => ({ role: row.role, content: row.content }));
 }
 
 async function askModel(env, userId, text) {
   if (!env.AI) return { answer: "Cloudflare Workers AI 尚未连接。请检查 Worker 的 AI 绑定；现有 OpenAI 配置已保留，但不会自动调用付费 API。", usageText: "" };
+  const phaseStartedAt = Date.now();
+  console.log("AI phase: loading conversation history", { userId: String(userId) });
   const history = await getHistory(env, userId);
+  console.log("AI phase: loading memories", { userId: String(userId), durationMs: Date.now() - phaseStartedAt });
   const memories = await getMemories(env, userId);
-  const memoryText = await buildMemoryContext(env, userId, 30) + (memories.length ? "\n\n历史手动记忆：\n" + memories.filter(m => String(m.id).startsWith("l")).map(m => "- " + m.content).join("\n") : "");
+  const memoryText = await buildMemoryContext(env, userId, 12) + (memories.length ? "\n\n历史手动记忆：\n" + memories.filter(m => String(m.id).startsWith("l")).map(m => "- " + m.content).join("\n") : "");
   const messages = [{ role: "system", content: SYSTEM_PROMPT + memoryText }, ...history];
-  const result = await env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, max_tokens: 3000 });
+  console.log("AI phase: invoking Workers AI", { userId: String(userId), historyMessages: history.length, memoryItems: memories.length, promptChars: messages.reduce((n, m) => n + String(m.content || "").length, 0), maxOutputTokens: 3000 });
+  const modelStartedAt = Date.now();
+  let timeoutId;
+  let result;
+  try {
+    result = await Promise.race([
+      env.AI.run("@cf/qwen/qwen3.8-27b", { messages, temperature: 0.4, reasoning_effort: "low", max_completion_tokens: 3000 }),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error("Workers AI inference timed out after 25000ms")), 25000);
+      }),
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+  console.log("AI phase: Workers AI returned", { userId: String(userId), durationMs: Date.now() - modelStartedAt });
   const raw = result?.response || result?.choices?.[0]?.message?.content;
   if (!raw || typeof raw !== "string") throw new Error("Workers AI returned an empty response");
   const answer = raw.trim();
@@ -377,7 +394,27 @@ async function handleMessage(env, message, ctx) {
   }
 
   await remember(env, userId, "user", text);
-  const result = await askModel(env, userId, text);
+  // Acknowledge immediately so a slow model call never looks like a lost Telegram message.
+  await sendText(env, chatId, "已收到，正在组织完整回答，请稍候。");
+  const inferenceStartedAt = Date.now();
+  console.log("AI inference started", { userId: String(userId), inputChars: text.length });
+  let result;
+  try {
+    result = await askModel(env, userId, text);
+  } catch (error) {
+    console.error("AI inference failed", {
+      userId: String(userId),
+      durationMs: Date.now() - inferenceStartedAt,
+      error: error?.message || "unknown",
+    });
+    await sendText(env, chatId, "我已收到你的消息，但 AI 模型本次未能完成回答。请稍后重试；这不是你的消息发送失败。");
+    return;
+  }
+  console.log("AI inference completed", {
+    userId: String(userId),
+    durationMs: Date.now() - inferenceStartedAt,
+    answerChars: result.answer.length,
+  });
   await remember(env, userId, "assistant", result.answer);
   await sendText(env, chatId, result.answer + result.usageText);
 

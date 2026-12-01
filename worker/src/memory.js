@@ -55,7 +55,7 @@ export async function upsertMemory(env, userId, category, key, content, source =
 
   if (!MEMORY_CATEGORIES.has(safeCategory)) throw new Error("Invalid memory category");
   if (!safeKey || !safeContent) throw new Error("Memory key and content are required");
-  if (!isSafeMemoryContent(safeContent)) throw new Error("Sensitive information cannot be stored as memory");
+  if (!isSafeMemoryContent(safeKey) || !isSafeMemoryContent(safeContent)) throw new Error("Sensitive information cannot be stored as memory");
 
   const now = Date.now();
   await env.DB.prepare(`

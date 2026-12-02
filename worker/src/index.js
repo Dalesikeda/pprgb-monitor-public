@@ -416,7 +416,8 @@ async function handleApprovalCommand(env, chatId, userId, text) {
     }
     const decision = match[1] === "approve" ? "approved" : "rejected";
     const decided = await decideApproval(env.DB, { telegramUserId: owner, approvalId, decision });
-    if (!decided.changed) {
+    const retryApproved = !decided.changed && decided.code === "already_decided" && decided.status === "approved" && decision === "approved";
+    if (!decided.changed && !retryApproved) {
       const messages = {
         not_found: "没有找到属于你的审批请求。",
         expired: "这项审批已过期，请重新发起。",
@@ -479,7 +480,7 @@ async function handleMessage(env, message, ctx) {
     return;
   }
   if (text.startsWith("/help")) {
-    await sendText(env, chatId, "AI 总管指令：\n/today 今日简报\n/status 系统状态\n/market 投资监控（接入中）\n/money 盈利项目（接入中）\n/research 研究任务\n/tasks [状态] 查看任务列表\n/task_add 标题 | 描述 创建任务\n/task 编号 查看详情\n/task_start 编号 标记执行中\n/task_done 编号 [结果] 标记完成\n/task_fail 编号 [原因] 标记失败\n/task_reopen 编号 重新设为待处理\n/remember 内容：保存长期记忆\n/memories：查看长期记忆\n/forget 关键词：删除匹配记忆\n/memory_edit 编号 新内容：修改单条记忆\n/memory_delete 编号：删除单条记忆\n/usage：查看今日用量\n\n普通中文消息可直接对话。涉及资金、付费或对外操作必须逐项审批。");
+    await sendText(env, chatId, "AI 总管指令：\n/today 今日简报\n/status 系统状态\n/market 投资监控（接入中）\n/money 盈利项目（接入中）\n/research 研究任务\n/tasks [状态] 查看任务列表\n/task_add 标题 | 描述 创建任务\n/task 编号 查看详情\n/task_start 编号 标记执行中\n/task_done 编号 [结果] 标记完成\n/task_fail 编号 [原因] 标记失败\n/task_reopen 编号 重新设为待处理\n/approvals 查看待审批\n/approve 编号 批准并执行\n/reject 编号 拒绝\n/remember 内容：保存长期记忆\n/memories：查看长期记忆\n/forget 关键词：删除匹配记忆\n/memory_edit 编号 新内容：修改单条记忆\n/memory_delete 编号：删除单条记忆\n/usage：查看今日用量\n\n普通中文消息可直接对话。涉及资金、付费或对外操作必须逐项审批。");
     return;
   }
   if (text.startsWith("/remember ")) {

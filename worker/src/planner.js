@@ -32,6 +32,7 @@ export function validatePlan(input, options = {}) {
   }
 
   const knownTools = options.knownTools instanceof Set ? options.knownTools : null;
+  const toolRegistry = options.toolRegistry instanceof Map ? options.toolRegistry : null;
   const ids = new Set();
   const steps = input.steps.map((step, index) => {
     if (!plainObject(step)) throw new Error("steps[" + index + "] must be an object");
@@ -59,10 +60,25 @@ export function validatePlan(input, options = {}) {
       if (typeof step.tool_name !== "string" || !/^[a-z][a-z0-9_]{1,63}$/.test(step.tool_name)) {
         throw new Error("step " + id + " has an invalid tool_name");
       }
+      if (!knownTools && !toolRegistry) throw new Error("a tool registry is required when a step names a tool");
       if (knownTools && !knownTools.has(step.tool_name)) throw new Error("step " + id + " references an unknown tool");
+      if (toolRegistry) {
+        const registered = toolRegistry.get(step.tool_name);
+        if (!registered) throw new Error("step " + id + " references an unknown tool");
+        if (registered.permission === "forbidden") throw new Error("step " + id + " references a forbidden tool");
+        if (step.permission && step.permission !== registered.permission && !(registered.permission === "internal_write" && step.permission === "approval_required")) {
+          throw new Error("step " + id + " permission does not match the tool registry");
+        }
+      }
       toolName = step.tool_name;
     }
     if (permission === "forbidden") throw new Error("step " + id + " requests a forbidden permission");
+    if (toolRegistry && toolName) {
+      const registered = toolRegistry.get(toolName);
+      if (registered.permission === "internal_write" && step.approval_required !== true) {
+        throw new Error("step " + id + " must explicitly require owner approval for writes");
+      }
+    }
     if (permission !== "read" && step.approval_required !== true) {
       throw new Error("step " + id + " must explicitly require owner approval for writes");
     }

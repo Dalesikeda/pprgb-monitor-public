@@ -311,6 +311,7 @@ async function askModel(env, userId, text) {
   let assistantMessage = result?.choices?.[0]?.message;
   let toolCalls = assistantMessage?.tool_calls;
   const usageParts = [result?.usage || result?.meta?.usage || {}];
+  let approvalAnswer = null;
 
   if (Array.isArray(toolCalls) && toolCalls.length) {
     console.log("AI phase: executing read-only tools", {
@@ -324,7 +325,7 @@ async function askModel(env, userId, text) {
     );
     // Once an approval is durably stored, report its ID deterministically.
     // Do not make the critical approval receipt depend on a second model call.
-    var approvalAnswer = buildApprovalConfirmation(toolCalls, toolMessages);
+    approvalAnswer = buildApprovalConfirmation(toolCalls, toolMessages);
     if (!approvalAnswer) {
       const followUpMessages = [
         ...messages,

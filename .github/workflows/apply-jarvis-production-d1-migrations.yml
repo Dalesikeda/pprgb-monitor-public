@@ -57,7 +57,7 @@ jobs:
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           npx wrangler d1 execute ai-chief-db --remote --config wrangler.toml --command "SELECT name, type FROM sqlite_master WHERE name IN ('tool_approvals','idx_tool_approvals_owner_status') ORDER BY type, name;"

@@ -74,6 +74,20 @@ test("tool errors are captured in the audit log", async () => {
 test("tool execution has a bounded timeout", async () => {
   const registry = createToolRegistry([tool("read", () => new Promise(() => {}))]);
   const result = await invokeTool(registry, "task_lookup", { task_id: 2 }, {}, { timeoutMs: 5 });
-  assert.equal(result.code, "execution_failed");
-  assert.match(result.error, /timed out/);
+  assert.equal(result.code, "execution_timeout");
+  assert.match(result.error, /may still complete/);
+});
+
+
+test("audit callback failures do not turn a successful write into a reported failure", async () => {
+  const registry = createToolRegistry([tool("internal_write", async () => ({ changed: true }))]);
+  const result = await invokeTool(
+    registry,
+    "task_lookup",
+    { task_id: 2 },
+    { allowInternalWrite: true },
+    { log: async () => { throw new Error("audit unavailable"); } },
+  );
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.result, { changed: true });
 });

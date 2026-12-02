@@ -398,14 +398,17 @@ async function handleApprovalCommand(env, chatId, userId, text) {
       await sendText(env, chatId, "目前没有待审批操作，也没有发现需要人工核查的卡住执行记录。");
       return true;
     }
-    const lines = rows.map(row => row.status === "executing"
-      ? "#" + row.id + "｜" + row.tool_name + "｜执行结果待核查\\n" + row.summary +
-        "\\n该操作可能已完成，也可能未完成。为避免重复写入，系统不会自动重试；请先核对实际数据。"
-      : "#" + row.id + "｜" + row.tool_name + "｜等待审批\\n" + row.summary +
-        "\\n有效期至：" + formatBeijingTime(row.expires_at) +
-        "\\n批准：/approve " + row.id + "｜拒绝：/reject " + row.id
-    );
-    await sendText(env, chatId, "审批与异常执行核查（最多 10 项）：\\n\\n" + lines.join("\\n\\n"));
+    const lines = rows.map(row => {
+      const details = JSON.stringify(row.args ?? {}, null, 2);
+      const header = "#" + row.id + "｜" + row.tool_name + "｜" +
+        (row.status === "executing" ? "执行结果待核查" : "等待审批");
+      const common = header + "\n概要：" + row.summary + "\n完整参数快照：\n" + details;
+      return row.status === "executing"
+        ? common + "\n该操作可能已完成，也可能未完成。为避免重复写入，系统不会自动重试；请先核对实际数据。"
+        : common + "\n有效期至：" + formatBeijingTime(row.expires_at) +
+          "\n批准：/approve " + row.id + "｜拒绝：/reject " + row.id;
+    });
+    await sendText(env, chatId, "审批与异常执行核查（最多 10 项）：\n\n" + lines.join("\n\n"));
     return true;
   }
 
@@ -438,32 +441,70 @@ async function handleApprovalCommand(env, chatId, userId, text) {
       await sendText(env, chatId, "审批已批准，但未能取得执行锁（" + claimed.code + "）。为安全起见未执行，请联系管理员检查。");
       return true;
     }
-    let outcome;
-    try {
-      const registry = createJarvisToolRegistry(env);
-      const tool = registry.get(claimed.approval.tool_name);
-      if (!tool || tool.permission !== "internal_write") {
-        throw new Error("该工具当前不允许通过审批执行");
-      }
-      outcome = await invokeTool(
-        registry,
-        claimed.approval.tool_name,
-        claimed.approval.args,
-        Object.freeze({ telegramUserId: owner, allowInternalWrite: true }),
-        { timeoutMs: 10000, log: event => console.log("Jarvis approved tool audit", { ...event, telegramUserId: owner, approvalId }) }
-      );
-      if (!outcome.ok) throw new Error(outcome.error || outcome.code || "工具执行失败");
-      await finishApproval(env.DB, { telegramUserId: owner, approvalId, status: "executed", result: outcome.result });
-      await sendText(env, chatId, "审批 #" + approvalId + " 已批准并执行。\\n结果：" + JSON.stringify(outcome.result).slice(0, 2500));
-    } catch (error) {
-      await finishApproval(env.DB, { telegramUserId: owner, approvalId, status: "failed", result: { error: String(error?.message || "执行失败").slice(0, 500) } });
-      await sendText(env, chatId, "审批 #" + approvalId + " 已批准，但执行失败。\\n原因：" + String(error?.message || "未知错误").slice(0, 500));
+
+    const registry = createJarvisToolRegistry(env);
+    const tool = registry.get(claimed.approval.tool_name);
+    if (!tool || tool.permission !== "internal_write") {
+      const finalized = await finishApproval(env.DB, {
+        telegramUserId: owner, approvalId, status: "failed",
+        result: { error: "该工具当前不存在或不允许通过审批执行" },
+      });
+      await sendText(env, chatId, finalized.changed
+        ? "审批 #" + approvalId + " 未执行：该工具当前不存在或不允许通过审批执行。"
+        : "审批 #" + approvalId + " 的状态无法确认，请稍后使用 /approvals 核查。");
+      return true;
     }
+
+    const outcome = await invokeTool(
+      registry,
+      claimed.approval.tool_name,
+      claimed.approval.args,
+      Object.freeze({ telegramUserId: owner, allowInternalWrite: true }),
+      { timeoutMs: 10000, log: event => console.log("Jarvis approved tool audit", { ...event, telegramUserId: owner, approvalId }) }
+    );
+
+    if (!outcome.ok) {
+      const definitelyNotStarted = new Set(["unknown_tool", "invalid_arguments", "forbidden", "approval_required", "permission_denied"]);
+      if (definitelyNotStarted.has(outcome.code)) {
+        const finalized = await finishApproval(env.DB, {
+          telegramUserId: owner, approvalId, status: "failed",
+          result: { code: outcome.code, error: outcome.error },
+        });
+        await sendText(env, chatId, finalized.changed
+          ? "审批 #" + approvalId + " 未执行。原因：" + outcome.error
+          : "审批 #" + approvalId + " 的状态无法确认，请稍后使用 /approvals 核查。");
+      } else {
+        // Runtime errors and timeouts can occur after a side effect has committed.
+        // Keep the row in executing so it is surfaced for manual reconciliation; never retry it.
+        console.error("Jarvis approved tool outcome is uncertain", { approvalId, code: outcome.code, error: outcome.error });
+        await sendText(env, chatId,
+          "审批 #" + approvalId + " 的执行结果暂时无法确认。操作可能已经写入，也可能没有写入。为避免重复操作，系统不会自动重试；请稍后使用 /approvals 核查，并先检查对应任务数据。");
+      }
+      return true;
+    }
+
+    let finalized;
+    try {
+      finalized = await finishApproval(env.DB, {
+        telegramUserId: owner, approvalId, status: "executed", result: outcome.result,
+      });
+    } catch (error) {
+      console.error("Could not persist approved tool completion", { approvalId, error: error?.message || "unknown" });
+      await sendText(env, chatId,
+        "审批 #" + approvalId + " 的操作可能已经成功，但执行结果未能可靠写入审批记录。系统不会重试；请检查实际任务数据，并稍后使用 /approvals 核查。");
+      return true;
+    }
+    if (!finalized.changed) {
+      await sendText(env, chatId,
+        "审批 #" + approvalId + " 的操作可能已经成功，但审批状态未能确认。系统不会重试；请检查实际任务数据，并使用 /approvals 核查。");
+      return true;
+    }
+    await sendText(env, chatId, "审批 #" + approvalId + " 已批准并执行。\n结果：" + JSON.stringify(outcome.result).slice(0, 2500));
     return true;
   }
 
   if (/^\/(approvals|approve|reject)(?:@\w+)?(?:\s|$)/.test(text)) {
-    await sendText(env, chatId, "审批指令格式：\\n/approvals 查看待审批\\n/approve 编号 批准并执行\\n/reject 编号 拒绝");
+    await sendText(env, chatId, "审批指令格式：\n/approvals 查看待审批\n/approve 编号 批准并执行\n/reject 编号 拒绝");
     return true;
   }
   return false;

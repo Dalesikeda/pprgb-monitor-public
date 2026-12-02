@@ -131,6 +131,7 @@ test("pending list is scoped to owner and capped", async () => {
   const rows = await listPendingApprovals(DB, 1, 100, 101);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].telegram_user_id, "1");
+  assert.deepEqual(rows[0].args, {});
 });
 
 
@@ -146,6 +147,7 @@ test("stale executing approvals are surfaced for review but never auto-reclaimed
   const stale = await listPendingApprovals(DB, 11, 10, 122002);
   assert.equal(stale.length, 1);
   assert.equal(stale[0].status, "executing");
+  assert.deepEqual(stale[0].args, { title: "uncertain write" });
 
   const secondClaim = await claimApprovedApproval(DB, "11", created.id, 122003);
   assert.equal(secondClaim.claimed, false);

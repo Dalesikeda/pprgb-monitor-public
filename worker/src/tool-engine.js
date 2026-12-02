@@ -66,33 +66,45 @@ export async function invokeTool(registry, name, args, context = {}, options = {
   const startedAt = Date.now();
   const tool = registry instanceof Map ? registry.get(name) : null;
   const log = typeof options.log === "function" ? options.log : async () => {};
+  const audit = async (event) => {
+    try {
+      await log(event);
+    } catch (error) {
+      // Audit logging must never turn a completed side effect into a reported tool failure.
+      console.error("Jarvis tool audit callback failed:", error?.message || "unknown");
+    }
+  };
   const timeoutMs = Math.max(1, Math.min(Number(options.timeoutMs) || 10000, 30000));
   if (!tool) return { ok: false, code: "unknown_tool", error: "Unknown tool" };
   const argumentError = validateToolArguments(args, tool.inputSchema);
   if (argumentError) return { ok: false, code: "invalid_arguments", error: argumentError };
   if (tool.permission === "forbidden") {
-    await log({ tool: name, permission: tool.permission, status: "blocked", durationMs: Date.now() - startedAt });
+    await audit({ tool: name, permission: tool.permission, status: "blocked", durationMs: Date.now() - startedAt });
     return { ok: false, code: "forbidden", error: "This operation is not permitted" };
   }
   if (tool.permission === "approval_required") {
-    await log({ tool: name, permission: tool.permission, status: "approval_required", durationMs: Date.now() - startedAt });
+    await audit({ tool: name, permission: tool.permission, status: "approval_required", durationMs: Date.now() - startedAt });
     return { ok: false, code: "approval_required", error: "Explicit owner approval is required before execution" };
   }
   if (tool.permission === "internal_write" && context.allowInternalWrite !== true) {
-    await log({ tool: name, permission: tool.permission, status: "blocked", durationMs: Date.now() - startedAt });
+    await audit({ tool: name, permission: tool.permission, status: "blocked", durationMs: Date.now() - startedAt });
     return { ok: false, code: "permission_denied", error: "Internal write permission is not granted" };
   }
   let timeoutId;
   try {
     const result = await Promise.race([
       Promise.resolve().then(() => tool.execute(args, context)),
-      new Promise((_, reject) => { timeoutId = setTimeout(() => reject(new Error("Tool execution timed out")), timeoutMs); }),
+      new Promise((_, reject) => { timeoutId = setTimeout(() => { const error = new Error("Tool execution timed out; the operation may still complete"); error.name = "ToolTimeoutError"; reject(error); }, timeoutMs); }),
     ]);
-    await log({ tool: name, permission: tool.permission, status: "success", durationMs: Date.now() - startedAt });
+    await audit({ tool: name, permission: tool.permission, status: "success", durationMs: Date.now() - startedAt });
     return { ok: true, result };
   } catch (error) {
-    await log({ tool: name, permission: tool.permission, status: "failed", durationMs: Date.now() - startedAt, error: String(error?.message || "unknown").slice(0, 200) });
-    return { ok: false, code: "execution_failed", error: String(error?.message || "Tool execution failed").slice(0, 200) };
+    await audit({ tool: name, permission: tool.permission, status: error?.name === "ToolTimeoutError" ? "timeout" : "failed", durationMs: Date.now() - startedAt, error: String(error?.message || "unknown").slice(0, 200) });
+    return {
+      ok: false,
+      code: error?.name === "ToolTimeoutError" ? "execution_timeout" : "execution_failed",
+      error: String(error?.message || "Tool execution failed").slice(0, 200),
+    };
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }

@@ -21,14 +21,7 @@ function safeSnapshot(args) {
   return json;
 }
 
-export async function ensureApprovalTable(DB) {
-  if (!DB) throw new Error("D1 database binding is required");
-  await DB.prepare("CREATE TABLE IF NOT EXISTS tool_approvals (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, tool_name TEXT NOT NULL, args_json TEXT NOT NULL, summary TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected','expired','executing','executed','failed')), expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, decided_at INTEGER, result_json TEXT)").run();
-  await DB.prepare("CREATE INDEX IF NOT EXISTS idx_tool_approvals_owner_status ON tool_approvals(telegram_user_id, status, created_at DESC)").run();
-}
-
 export async function createApproval(DB, input, now = Date.now()) {
-  await ensureApprovalTable(DB);
   const userId = ownerId(input?.telegramUserId);
   if (!TOOL_NAME.test(input?.toolName || "")) throw new Error("Invalid approval tool name");
   if (typeof input?.summary !== "string" || !input.summary.trim() || input.summary.length > 500) {
@@ -53,7 +46,6 @@ async function expireIfNeeded(DB, userId, approvalId, now) {
 }
 
 export async function getApproval(DB, telegramUserId, approvalId, now = Date.now()) {
-  await ensureApprovalTable(DB);
   const userId = ownerId(telegramUserId);
   if (!Number.isSafeInteger(approvalId) || approvalId <= 0) return null;
   await expireIfNeeded(DB, userId, approvalId, now);
@@ -65,7 +57,6 @@ export async function getApproval(DB, telegramUserId, approvalId, now = Date.now
 }
 
 export async function listPendingApprovals(DB, telegramUserId, limit = 10, now = Date.now()) {
-  await ensureApprovalTable(DB);
   const userId = ownerId(telegramUserId);
   await DB.prepare(
     "UPDATE tool_approvals SET status = 'expired', updated_at = ? WHERE telegram_user_id = ? AND status IN ('pending','approved') AND expires_at <= ?"
@@ -85,7 +76,6 @@ export async function listPendingApprovals(DB, telegramUserId, limit = 10, now =
 }
 
 export async function decideApproval(DB, input, now = Date.now()) {
-  await ensureApprovalTable(DB);
   const userId = ownerId(input?.telegramUserId);
   const decision = input?.decision;
   if (!["approved", "rejected"].includes(decision)) throw new Error("Decision must be approved or rejected");
@@ -103,7 +93,6 @@ export async function decideApproval(DB, input, now = Date.now()) {
 }
 
 export async function claimApprovedApproval(DB, telegramUserId, approvalId, now = Date.now()) {
-  await ensureApprovalTable(DB);
   const userId = ownerId(telegramUserId);
   if (!Number.isSafeInteger(approvalId) || approvalId <= 0) return { claimed: false, code: "not_found" };
   await expireIfNeeded(DB, userId, approvalId, now);
@@ -123,7 +112,6 @@ export async function claimApprovedApproval(DB, telegramUserId, approvalId, now 
 }
 
 export async function finishApproval(DB, input, now = Date.now()) {
-  await ensureApprovalTable(DB);
   const userId = ownerId(input?.telegramUserId);
   if (!Number.isSafeInteger(input?.approvalId) || input.approvalId <= 0) return { changed: false, code: "not_found" };
   if (!["executed", "failed"].includes(input?.status)) throw new Error("Final status must be executed or failed");

@@ -128,8 +128,8 @@ export function validatePlan(input, options = {}) {
   });
 }
 
-export function renderPlan(plan) {
-  const validated = validatePlan(plan);
+export function renderPlan(plan, options = {}) {
+  const validated = validatePlan(plan, options);
   const lines = ["执行计划（仅供确认，尚未执行）", "目标：" + validated.goal, ""];
   for (let index = 0; index < validated.steps.length; index += 1) {
     const step = validated.steps[index];

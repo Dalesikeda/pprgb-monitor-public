@@ -1,0 +1,71 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { validatePlan, renderPlan } from "../src/planner.js";
+
+function sample(overrides = {}) {
+  return {
+    goal: "完成市场调研",
+    steps: [
+      { id: "research", title: "收集资料", description: "收集公开资料", depends_on: [], required_capabilities: ["web_search"], permission: "read", risk: "low", completion_criteria: "形成资料清单" },
+      { id: "report", title: "整理报告", description: "汇总分析结果", depends_on: ["research"], required_capabilities: ["analysis"], permission: "read", risk: "low", completion_criteria: "报告完成" }
+    ],
+    completion_criteria: ["交付完整报告"],
+    ...overrides
+  };
+}
+
+test("validates and topologically orders a bounded plan", () => {
+  const plan = validatePlan(sample());
+  assert.deepEqual(plan.steps.map(step => step.id), ["research", "report"]);
+  assert.equal(plan.plan_only, true);
+  assert.equal(plan.execution_authorized, false);
+});
+
+test("rejects duplicate IDs", () => {
+  const input = sample();
+  input.steps[1].id = "research";
+  assert.throws(() => validatePlan(input), /unique/);
+});
+
+test("rejects missing dependencies", () => {
+  const input = sample();
+  input.steps[1].depends_on = ["missing"];
+  assert.throws(() => validatePlan(input), /missing dependency/);
+});
+
+test("rejects dependency cycles", () => {
+  const input = sample();
+  input.steps[0].depends_on = ["report"];
+  assert.throws(() => validatePlan(input), /cycle/);
+});
+
+test("rejects more than five steps", () => {
+  const input = sample();
+  input.steps = Array.from({ length: 6 }, (_, i) => ({
+    id: "step" + i, title: "步骤" + i, description: "说明",
+    depends_on: [], completion_criteria: "完成"
+  }));
+  assert.throws(() => validatePlan(input), /1 to 5/);
+});
+
+test("rejects unknown tool names when registry names are supplied", () => {
+  const input = sample();
+  input.steps[0].tool_name = "send_money";
+  assert.throws(() => validatePlan(input, { knownTools: new Set(["task_list"]) }), /unknown tool/);
+});
+
+test("requires approval marker for write permissions and rejects forbidden", () => {
+  const input = sample();
+  input.steps[0].permission = "internal_write";
+  assert.throws(() => validatePlan(input), /require owner approval/);
+  input.steps[0].approval_required = true;
+  assert.equal(validatePlan(input).steps[0].approval_required, true);
+  input.steps[0].permission = "forbidden";
+  assert.throws(() => validatePlan(input), /forbidden/);
+});
+
+test("rendered plan explicitly states it has not executed", () => {
+  const text = renderPlan(sample());
+  assert.match(text, /尚未执行/);
+  assert.match(text, /不会自动调用工具/);
+});

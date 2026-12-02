@@ -268,7 +268,8 @@ async function askModel(env, userId, text) {
   console.log("AI phase: loading memories", { userId: String(userId), durationMs: Date.now() - phaseStartedAt });
   const memories = await getMemories(env, userId);
   const memoryText = await buildMemoryContext(env, userId, 12) + (memories.length ? "\n\n历史手动记忆：\n" + memories.filter(m => String(m.id).startsWith("l")).map(m => "- " + m.content).join("\n") : "");
-  const messages = [{ role: "system", content: SYSTEM_PROMPT + memoryText }, ...history, { role: "user", content: text }];
+  // handleMessage persists the current user message before askModel, so history already contains it.
+  const messages = [{ role: "system", content: SYSTEM_PROMPT + memoryText }, ...history];
   const registry = createModelToolRegistry(env);
   const tools = getModelToolDefinitions(registry);
   console.log("AI phase: invoking Workers AI", {

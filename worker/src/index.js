@@ -1,5 +1,8 @@
 import { ensureMemoryStore, listMemories as listStructuredMemories, upsertMemory, deleteMemoriesByKeyword, buildMemoryContext, isSafeMemoryContent, updateMemoryContent, deleteMemory } from "./memory.js";
 import { createModelToolRegistry, getModelToolDefinitions, executeModelToolCalls, createModelToolContext } from "./model-tools.js";
+import { ensureApprovalTable, listPendingApprovals, decideApproval, claimApprovedApproval, finishApproval } from "./approval-store.js";
+import { invokeTool } from "./tool-engine.js";
+import { createJarvisToolRegistry } from "./tools.js";
 
 const SYSTEM_PROMPT = `你是用户的私人 AI 总管（AI Chief），使用中文交流，除非用户要求其他语言。
 你负责理解任务、研究、规划和汇报。必须区分已核实事实、推断和不确定信息；没有接入的数据不得假装已经检查。
@@ -80,6 +83,7 @@ export async function ensureAssistantTables(env) {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memories (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)").run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_memories_user ON user_memories(telegram_user_id, id DESC)").run();
   await ensureMemoryStore(env);
+  await ensureApprovalTable(env.DB);
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS ai_usage_daily (usage_date TEXT NOT NULL, telegram_user_id TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, estimated_neurons INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (usage_date, telegram_user_id))").run();
 }
 async function getMemories(env, userId) {
@@ -316,7 +320,7 @@ async function askModel(env, userId, text) {
     const toolMessages = await executeModelToolCalls(
       registry,
       toolCalls,
-      createModelToolContext(userId),
+      createModelToolContext(userId, env.DB),
     );
     const followUpMessages = [
       ...messages,
@@ -384,6 +388,82 @@ async function extractAndSaveMemories(env, userId, userText) {
   } catch (error) {
     console.error("Automatic memory extraction skipped:", error?.message || "unknown");
   }
+}
+
+async function handleApprovalCommand(env, chatId, userId, text) {
+  const owner = String(userId);
+  if (text === "/approvals") {
+    const rows = await listPendingApprovals(env.DB, owner, 10);
+    if (!rows.length) {
+      await sendText(env, chatId, "目前没有待审批操作。");
+      return true;
+    }
+    const lines = rows.map(row =>
+      "#" + row.id + "｜" + row.tool_name + "\\n" + row.summary +
+      "\\n有效期至：" + formatBeijingTime(row.expires_at) +
+      "\\n批准：/approve " + row.id + "｜拒绝：/reject " + row.id
+    );
+    await sendText(env, chatId, "待审批操作（最多 10 项）：\\n\\n" + lines.join("\\n\\n"));
+    return true;
+  }
+
+  const match = text.match(/^\\/(approve|reject)(?:@\\w+)?\\s+(\\d+)$/);
+  if (match) {
+    const approvalId = parseTaskId(match[2]);
+    if (!approvalId) {
+      await sendText(env, chatId, "审批编号无效。");
+      return true;
+    }
+    const decision = match[1] === "approve" ? "approved" : "rejected";
+    const decided = await decideApproval(env.DB, { telegramUserId: owner, approvalId, decision });
+    if (!decided.changed) {
+      const messages = {
+        not_found: "没有找到属于你的审批请求。",
+        expired: "这项审批已过期，请重新发起。",
+        already_decided: "这项审批已处理，当前状态：" + (decided.status || "未知"),
+      };
+      await sendText(env, chatId, messages[decided.code] || "审批状态未发生变化。");
+      return true;
+    }
+    if (decision === "rejected") {
+      await sendText(env, chatId, "已拒绝审批 #" + approvalId + "。不会执行该操作。");
+      return true;
+    }
+
+    const claimed = await claimApprovedApproval(env.DB, owner, approvalId);
+    if (!claimed.claimed) {
+      await sendText(env, chatId, "审批已批准，但未能取得执行锁（" + claimed.code + "）。为安全起见未执行，请联系管理员检查。");
+      return true;
+    }
+    let outcome;
+    try {
+      const registry = createJarvisToolRegistry(env);
+      const tool = registry.get(claimed.approval.tool_name);
+      if (!tool || tool.permission !== "internal_write") {
+        throw new Error("该工具当前不允许通过审批执行");
+      }
+      outcome = await invokeTool(
+        registry,
+        claimed.approval.tool_name,
+        claimed.approval.args,
+        Object.freeze({ telegramUserId: owner, allowInternalWrite: true }),
+        { timeoutMs: 10000, log: event => console.log("Jarvis approved tool audit", { ...event, telegramUserId: owner, approvalId }) }
+      );
+      if (!outcome.ok) throw new Error(outcome.error || outcome.code || "工具执行失败");
+      await finishApproval(env.DB, { telegramUserId: owner, approvalId, status: "executed", result: outcome.result });
+      await sendText(env, chatId, "审批 #" + approvalId + " 已批准并执行。\\n结果：" + JSON.stringify(outcome.result).slice(0, 2500));
+    } catch (error) {
+      await finishApproval(env.DB, { telegramUserId: owner, approvalId, status: "failed", result: { error: String(error?.message || "执行失败").slice(0, 500) } });
+      await sendText(env, chatId, "审批 #" + approvalId + " 已批准，但执行失败。\\n原因：" + String(error?.message || "未知错误").slice(0, 500));
+    }
+    return true;
+  }
+
+  if (/^\\/(approvals|approve|reject)(?:@\\w+)?(?:\\s|$)/.test(text)) {
+    await sendText(env, chatId, "审批指令格式：\\n/approvals 查看待审批\\n/approve 编号 批准并执行\\n/reject 编号 拒绝");
+    return true;
+  }
+  return false;
 }
 
 async function handleMessage(env, message, ctx) {
@@ -459,7 +539,7 @@ async function handleMessage(env, message, ctx) {
     const u = await getUsageToday(env, userId);
     await sendText(env, chatId, "📊 今日贾维斯用量（北京时间）\n请求次数："+u.requests+"\n输入 Token："+u.input_tokens+"\n输出 Token："+u.output_tokens+"\n累计估算："+u.estimated_neurons+" Neurons\n免费额度参考：10,000 Neurons/天\n贾维斯估算剩余："+Math.max(0,10000-u.estimated_neurons)+" Neurons\n注意：不是 Cloudflare 账户实时余额。"); return;
   }
-  if (await handleTaskCommand(env, chatId, userId, text)) return;
+  if (await handleApprovalCommand(env, chatId, userId, text)) return;\n  if (await handleTaskCommand(env, chatId, userId, text)) return;
 
   if (text.startsWith("/status")) {
     await sendText(env, chatId, "Telegram 接收服务：在线\nAI 模型： " + (env.AI ? "Cloudflare Workers AI 已连接（Qwen 3.8 27B）" : "待配置") + "\nOpenAI 备用配置：已保留，不会自动调用付费 API\nPPRGB / 商业 / 邮件日历工具：尚未接入到 AI 总管。");

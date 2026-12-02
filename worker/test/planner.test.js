@@ -69,3 +69,35 @@ test("rendered plan explicitly states it has not executed", () => {
   assert.match(text, /尚未执行/);
   assert.match(text, /不会自动调用工具/);
 });
+
+test("requires a registry whenever a plan names a tool", () => {
+  const input = sample();
+  input.steps[0].tool_name = "task_list";
+  assert.throws(() => validatePlan(input), /tool registry is required/);
+});
+
+test("checks planned tools against the actual registry and permission", () => {
+  const input = sample();
+  input.steps[0].tool_name = "task_create";
+  input.steps[0].permission = "internal_write";
+  input.steps[0].approval_required = true;
+  const registry = new Map([
+    ["task_create", { permission: "internal_write" }],
+  ]);
+  assert.equal(validatePlan(input, { toolRegistry: registry }).steps[0].approval_required, true);
+  assert.throws(() => validatePlan(input, { toolRegistry: new Map() }), /unknown tool/);
+  assert.throws(() => validatePlan(input, { toolRegistry: new Map([
+    ["task_create", { permission: "forbidden" }],
+  ]) }), /forbidden tool/);
+});
+
+test("rejects a model permission that conflicts with the registered tool", () => {
+  const input = sample();
+  input.steps[0].tool_name = "task_create";
+  input.steps[0].permission = "read";
+  input.steps[0].approval_required = true;
+  const registry = new Map([
+    ["task_create", { permission: "internal_write" }],
+  ]);
+  assert.throws(() => validatePlan(input, { toolRegistry: registry }), /permission does not match/);
+});

@@ -407,7 +407,7 @@ async function handleApprovalCommand(env, chatId, userId, text) {
     return true;
   }
 
-  const match = text.match(/^\\/(approve|reject)(?:@\\w+)?\\s+(\\d+)$/);
+  const match = text.match(/^\/(approve|reject)(?:@\w+)?\s+(\d+)$/);
   if (match) {
     const approvalId = parseTaskId(match[2]);
     if (!approvalId) {
@@ -459,7 +459,7 @@ async function handleApprovalCommand(env, chatId, userId, text) {
     return true;
   }
 
-  if (/^\\/(approvals|approve|reject)(?:@\\w+)?(?:\\s|$)/.test(text)) {
+  if (/^\/(approvals|approve|reject)(?:@\w+)?(?:\s|$)/.test(text)) {
     await sendText(env, chatId, "审批指令格式：\\n/approvals 查看待审批\\n/approve 编号 批准并执行\\n/reject 编号 拒绝");
     return true;
   }

@@ -400,13 +400,23 @@ async function handleApprovalCommand(env, chatId, userId, text) {
     }
     const lines = rows.map(row => {
       const details = JSON.stringify(row.args ?? {}, null, 2);
-      const header = "#" + row.id + "｜" + row.tool_name + "｜" +
-        (row.status === "executing" ? "执行结果待核查" : "等待审批");
+      const label = row.status === "executing"
+        ? "执行结果待核查"
+        : row.status === "approved"
+          ? "已批准，等待执行"
+          : "等待审批";
+      const header = "#" + row.id + "｜" + row.tool_name + "｜" + label;
       const common = header + "\n概要：" + row.summary + "\n完整参数快照：\n" + details;
-      return row.status === "executing"
-        ? common + "\n该操作可能已完成，也可能未完成。为避免重复写入，系统不会自动重试；请先核对实际数据。"
-        : common + "\n有效期至：" + formatBeijingTime(row.expires_at) +
-          "\n批准：/approve " + row.id + "｜拒绝：/reject " + row.id;
+      if (row.status === "executing") {
+        return common + "\n该操作可能已完成，也可能未完成。为避免重复写入，系统不会自动重试；请先核对实际数据。";
+      }
+      if (row.status === "approved") {
+        return common + "\n该请求已批准，但尚未确认开始执行。可发送 /approve " + row.id +
+          " 继续执行；系统会用执行锁防止重复执行。请勿重新创建相同任务。\n有效期至：" +
+          formatBeijingTime(row.expires_at);
+      }
+      return common + "\n有效期至：" + formatBeijingTime(row.expires_at) +
+        "\n批准：/approve " + row.id + "｜拒绝：/reject " + row.id;
     });
     await sendText(env, chatId, "审批与异常执行核查（最多 10 项）：\n\n" + lines.join("\n\n"));
     return true;

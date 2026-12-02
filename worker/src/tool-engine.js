@@ -87,7 +87,7 @@ export async function invokeTool(registry, name, args, context = {}, options = {
     return { ok: false, code: "approval_required", error: "Explicit owner approval is required before execution" };
   }
   if (tool.permission === "internal_write" && context.allowInternalWrite !== true) {
-    await log({ tool: name, permission: tool.permission, status: "blocked", durationMs: Date.now() - startedAt });
+    await audit({ tool: name, permission: tool.permission, status: "blocked", durationMs: Date.now() - startedAt });
     return { ok: false, code: "permission_denied", error: "Internal write permission is not granted" };
   }
   let timeoutId;

@@ -70,8 +70,11 @@ function fakeDb() {
               return row?.telegram_user_id === owner ? { ...row } : null;
             },
             all: async () => {
-              const [owner] = values;
-              return { results: [...rows.values()].filter(row => row.telegram_user_id === owner && row.status === "pending") };
+              const [owner, staleCutoff] = values;
+              return { results: [...rows.values()].filter(row =>
+                row.telegram_user_id === owner &&
+                (row.status === "pending" || (row.status === "executing" && row.updated_at <= staleCutoff))
+              ) };
             },
           };
         },
@@ -128,4 +131,23 @@ test("pending list is scoped to owner and capped", async () => {
   const rows = await listPendingApprovals(DB, 1, 100, 101);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].telegram_user_id, "1");
+});
+
+
+test("stale executing approvals are surfaced for review but never auto-reclaimed", async () => {
+  const DB = fakeDb();
+  const created = await createApproval(DB, { telegramUserId: 11, toolName: "task_create", args: { title: "uncertain write" }, summary: "Create task" }, 1000);
+  await decideApproval(DB, { telegramUserId: 11, approvalId: created.id, decision: "approved" }, 1001);
+  await claimApprovedApproval(DB, "11", created.id, 1002);
+
+  const tooSoon = await listPendingApprovals(DB, 11, 10, 120001);
+  assert.equal(tooSoon.length, 0);
+
+  const stale = await listPendingApprovals(DB, 11, 10, 122002);
+  assert.equal(stale.length, 1);
+  assert.equal(stale[0].status, "executing");
+
+  const secondClaim = await claimApprovedApproval(DB, "11", created.id, 122003);
+  assert.equal(secondClaim.claimed, false);
+  assert.equal(DB.rows.get(created.id).status, "executing");
 });

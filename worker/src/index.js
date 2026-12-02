@@ -395,15 +395,17 @@ async function handleApprovalCommand(env, chatId, userId, text) {
   if (text === "/approvals") {
     const rows = await listPendingApprovals(env.DB, owner, 10);
     if (!rows.length) {
-      await sendText(env, chatId, "目前没有待审批操作。");
+      await sendText(env, chatId, "目前没有待审批操作，也没有发现需要人工核查的卡住执行记录。");
       return true;
     }
-    const lines = rows.map(row =>
-      "#" + row.id + "｜" + row.tool_name + "\\n" + row.summary +
-      "\\n有效期至：" + formatBeijingTime(row.expires_at) +
-      "\\n批准：/approve " + row.id + "｜拒绝：/reject " + row.id
+    const lines = rows.map(row => row.status === "executing"
+      ? "#" + row.id + "｜" + row.tool_name + "｜执行结果待核查\\n" + row.summary +
+        "\\n该操作可能已完成，也可能未完成。为避免重复写入，系统不会自动重试；请先核对实际数据。"
+      : "#" + row.id + "｜" + row.tool_name + "｜等待审批\\n" + row.summary +
+        "\\n有效期至：" + formatBeijingTime(row.expires_at) +
+        "\\n批准：/approve " + row.id + "｜拒绝：/reject " + row.id
     );
-    await sendText(env, chatId, "待审批操作（最多 10 项）：\\n\\n" + lines.join("\\n\\n"));
+    await sendText(env, chatId, "审批与异常执行核查（最多 10 项）：\\n\\n" + lines.join("\\n\\n"));
     return true;
   }
 

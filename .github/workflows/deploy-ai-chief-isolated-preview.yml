@@ -1,0 +1,76 @@
+name: Deploy AI Chief Isolated Preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Exact commit SHA from feature/jarvis-tool-engine-v1 to deploy"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout requested candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_sha }}
+          fetch-depth: 0
+
+      - name: Verify candidate and isolated Preview configuration
+        env:
+          TARGET_SHA: ${{ inputs.target_sha }}
+          EXPECTED_BASE: fd4d89e1fbce2ab567d77734f38ddd0863234fb6
+        run: |
+          set -euo pipefail
+          git fetch origin feature/jarvis-tool-engine-v1
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          git merge-base --is-ancestor "$EXPECTED_BASE" HEAD
+          git merge-base --is-ancestor HEAD origin/feature/jarvis-tool-engine-v1
+          grep -Fx 'name = "my-personal-ai-chief-preview"' worker/wrangler.preview.toml
+          grep -Fx 'database_name = "ai-chief-preview-db"' worker/wrangler.preview.toml
+          grep -Fx 'database_id = "de74b13b-3d3b-4f43-b4bc-2d2568215a55"' worker/wrangler.preview.toml
+          ! grep -Fq '024de764-eaaa-49c3-80c9-c175b52a897d' worker/wrangler.preview.toml
+          echo "Candidate and isolated Preview bindings verified."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        working-directory: worker
+        run: npm install
+
+      - name: Run offline unit tests
+        working-directory: worker
+        run: npm test
+
+      - name: Deploy isolated Preview Worker only
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npx wrangler deploy --config wrangler.preview.toml
+
+      - name: Verify Preview health without invoking AI
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 10); do
+            if curl --silent --show-error --fail \
+              "https://my-personal-ai-chief-preview.a627650480.workers.dev/health"; then
+              echo
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Preview /health did not become healthy."
+          exit 1

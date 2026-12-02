@@ -10,6 +10,7 @@ function fakeDb() {
     rows, calls,
     prepare(sql) {
       return {
+        run: async () => ({ meta: { changes: 0 } }),
         bind(...values) {
           calls.push({ sql, values });
           return {

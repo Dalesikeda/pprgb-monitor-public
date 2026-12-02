@@ -76,9 +76,12 @@ export async function listPendingApprovals(DB, telegramUserId, limit = 10, now =
   // original worker may have completed the write before crashing.
   const staleCutoff = now - 2 * 60 * 1000;
   const rows = await DB.prepare(
-    "SELECT id, tool_name, summary, status, expires_at, created_at, updated_at FROM tool_approvals WHERE telegram_user_id = ? AND (status = 'pending' OR (status = 'executing' AND updated_at <= ?)) ORDER BY created_at DESC LIMIT ?"
+    "SELECT id, tool_name, args_json, summary, status, expires_at, created_at, updated_at FROM tool_approvals WHERE telegram_user_id = ? AND (status = 'pending' OR (status = 'executing' AND updated_at <= ?)) ORDER BY created_at DESC LIMIT ?"
   ).bind(userId, staleCutoff, boundedLimit).all();
-  return rows.results || [];
+  return (rows.results || []).map((row) => ({
+    ...row,
+    args: JSON.parse(row.args_json),
+  }));
 }
 
 export async function decideApproval(DB, input, now = Date.now()) {

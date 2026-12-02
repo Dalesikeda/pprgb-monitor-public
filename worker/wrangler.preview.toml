@@ -7,6 +7,7 @@ compatibility_date = "2026-11-30"
 binding = "DB"
 database_name = "ai-chief-preview-db"
 database_id = "de74b13b-3d3b-4f43-b4bc-2d2568215a55"
+migrations_dir = "migrations"
 
 [ai]
 binding = "AI"

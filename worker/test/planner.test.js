@@ -129,3 +129,22 @@ test("parses fenced planner JSON and validates tool names against registry", () 
   assert.throws(() => parsePlannerResponse(JSON.stringify(payload), new Map()), /unknown tool/);
   assert.throws(() => parsePlannerResponse("not json", registry));
 });
+
+test("renders a normalized plan containing registered tools", () => {
+  const registry = new Map([
+    ["task_list", { permission: "read" }],
+  ]);
+  const payload = {
+    goal: "查看任务",
+    assumptions: [],
+    completion_criteria: ["返回任务列表"],
+    steps: [{
+      id: "list_tasks", title: "读取任务", description: "只读取当前用户任务",
+      depends_on: [], required_capabilities: ["task_read"], tool_name: "task_list",
+      permission: "read", approval_required: false, risk: "low",
+      completion_criteria: "任务列表已读取",
+    }],
+  };
+  const validated = validatePlan(payload, { toolRegistry: registry });
+  assert.match(renderPlan(validated, { toolRegistry: registry }), /尚未执行/);
+});

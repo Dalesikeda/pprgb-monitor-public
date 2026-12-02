@@ -14,4 +14,4 @@ binding = "AI"
 
 [vars]
 JARVIS_ENVIRONMENT = "preview"
-JARVIS_PLANNER_ENABLED = "false"
+JARVIS_PLANNER_ENABLED = "true"

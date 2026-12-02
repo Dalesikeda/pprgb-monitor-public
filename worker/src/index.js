@@ -1,6 +1,6 @@
 import { ensureMemoryStore, listMemories as listStructuredMemories, upsertMemory, deleteMemoriesByKeyword, buildMemoryContext, isSafeMemoryContent, updateMemoryContent, deleteMemory } from "./memory.js";
 import { createModelToolRegistry, getModelToolDefinitions, executeModelToolCalls, createModelToolContext } from "./model-tools.js";
-import { ensureApprovalTable, listPendingApprovals, decideApproval, claimApprovedApproval, finishApproval } from "./approval-store.js";
+import { listPendingApprovals, decideApproval, claimApprovedApproval, finishApproval } from "./approval-store.js";
 import { invokeTool } from "./tool-engine.js";
 import { createJarvisToolRegistry } from "./tools.js";
 
@@ -83,7 +83,6 @@ export async function ensureAssistantTables(env) {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS user_memories (id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_user_id TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL)").run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_user_memories_user ON user_memories(telegram_user_id, id DESC)").run();
   await ensureMemoryStore(env);
-  await ensureApprovalTable(env.DB);
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS ai_usage_daily (usage_date TEXT NOT NULL, telegram_user_id TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, estimated_neurons INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (usage_date, telegram_user_id))").run();
 }
 async function getMemories(env, userId) {

@@ -24,7 +24,7 @@ function fakeDb() {
               if (sql.startsWith("UPDATE tool_approvals")) {
                 const [statusOrNow, ...rest] = values;
                 if (sql.includes("status = 'expired'")) {
-                  if (sql.includes("id = ?")) {
+                  if (sql.includes("WHERE id = ?")) {
                     const [updated, id, owner, now] = values;
                     const row = rows.get(id);
                     if (row?.telegram_user_id === owner && ["pending", "approved"].includes(row.status) && row.expires_at <= now) {

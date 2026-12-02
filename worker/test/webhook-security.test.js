@@ -32,12 +32,13 @@ function request(body, secret = SECRET) {
 test("webhook rejects a missing secret before reading updates or touching the database", async () => {
   const response = await worker.fetch(request({ message: { chat: { type: "private" }, from: { id: OWNER }, text: "/approvals" } }, null), env(), {});
   assert.equal(response.status, 401);
-  assert.deepEqual(await response.json(), { ok: false, error: "unauthorized" });
+  assert.equal(await response.text(), "Unauthorized");
 });
 
 test("webhook rejects an incorrect secret before touching the database", async () => {
   const response = await worker.fetch(request({ message: { chat: { type: "private" }, from: { id: OWNER }, text: "/approvals" } }, "wrong-secret"), env(), {});
   assert.equal(response.status, 401);
+  assert.equal(await response.text(), "Unauthorized");
 });
 
 test("webhook ignores a non-owner private message even with a valid secret", async () => {

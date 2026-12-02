@@ -179,3 +179,16 @@ test("stale executing approvals are surfaced for review but never auto-reclaimed
   assert.equal(secondClaim.claimed, false);
   assert.equal(DB.rows.get(created.id).status, "executing");
 });
+
+
+test("approval storage never creates or alters schema at runtime", async () => {
+  const DB = fakeDb();
+  const created = await createApproval(DB, { telegramUserId: 11, toolName: "task_create", args: { title: "migration guard" }, summary: "Create task" }, 1000);
+  await listPendingApprovals(DB, 11, 10, 1001);
+  await getApproval(DB, 11, created.id, 1002);
+  await decideApproval(DB, { telegramUserId: 11, approvalId: created.id, decision: "approved" }, 1003);
+  await claimApprovedApproval(DB, 11, created.id, 1004);
+  await finishApproval(DB, { telegramUserId: 11, approvalId: created.id, status: "executed" }, 1005);
+  assert.ok(DB.calls.length > 0);
+  assert.equal(DB.calls.some(({ sql }) => /^\s*(CREATE|ALTER|DROP)\s/i.test(sql)), false);
+});

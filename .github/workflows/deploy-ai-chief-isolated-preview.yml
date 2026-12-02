@@ -24,13 +24,13 @@ jobs:
       - name: Verify candidate and isolated Preview configuration
         env:
           TARGET_SHA: ${{ inputs.target_sha }}
-          EXPECTED_BASE: fd4d89e1fbce2ab567d77734f38ddd0863234fb6
+          EXPECTED_BASE: 1898c3b62608ade810c8df030baca292a9cb58ce
         run: |
           set -euo pipefail
-          git fetch origin feature/jarvis-tool-engine-v1
+          git fetch origin main feature/jarvis-autonomous-planning-v1
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           git merge-base --is-ancestor "$EXPECTED_BASE" HEAD
-          git merge-base --is-ancestor HEAD origin/feature/jarvis-tool-engine-v1
+          git merge-base --is-ancestor HEAD origin/feature/jarvis-autonomous-planning-v1
           grep -Fx 'name = "my-personal-ai-chief-preview"' worker/wrangler.preview.toml
           grep -Fx 'database_name = "ai-chief-preview-db"' worker/wrangler.preview.toml
           grep -Fx 'database_id = "de74b13b-3d3b-4f43-b4bc-2d2568215a55"' worker/wrangler.preview.toml

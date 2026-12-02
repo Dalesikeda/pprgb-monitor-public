@@ -327,20 +327,53 @@ async function askModel(env, userId, text) {
     const toolCatalog = [...registry.values()].map(tool =>
       tool.name + " | permission=" + tool.permission + " | " + tool.description
     ).join("\n");
+    const plannerSystem = SYSTEM_PROMPT + memoryText + "\n\n" + PLANNER_SYSTEM_PROMPT +
+      "\n当前工具注册表（仅可引用这些工具）：\n" + toolCatalog;
     const plannerMessages = [
-      { role: "system", content: SYSTEM_PROMPT + memoryText + "\n\n" + PLANNER_SYSTEM_PROMPT + "\n当前工具注册表（仅可引用这些工具）：\n" + toolCatalog },
+      { role: "system", content: plannerSystem },
       { role: "user", content: text },
     ];
     console.log("AI phase: generating read-only plan preview", { userId: String(userId), toolCount: registry.size });
-    result = await runModel(plannerMessages, false);
-    usageParts.push(result?.usage || result?.meta?.usage || {});
-    const rawPlan = result?.response || result?.choices?.[0]?.message?.content || "";
+
+    // First attempt: structured JSON, validated against the live tool registry.
     try {
+      result = await runModel(plannerMessages, false);
+      usageParts.push(result?.usage || result?.meta?.usage || {});
+      const rawPlan = result?.response || result?.choices?.[0]?.message?.content || "";
       const validatedPlan = parsePlannerResponse(rawPlan, registry);
       plannerAnswer = renderPlan(validatedPlan, { toolRegistry: registry });
-    } catch (error) {
-      console.warn("Jarvis planner output rejected:", error?.message || "invalid plan");
-      plannerAnswer = "我暂时无法安全生成这份执行计划。计划没有执行任何操作，也没有修改任何数据。请把目标描述得更具体后重试。";
+    } catch (firstError) {
+      console.warn("Jarvis planner structured attempt failed:", firstError?.message || "unknown");
+      // Second attempt: explicitly request corrected JSON. No tools are supplied.
+      try {
+        const retryMessages = [
+          { role: "system", content: plannerSystem + "\n\n格式修正要求：必须输出可被 JSON.parse 直接解析的单个 JSON 对象；不要 Markdown 代码围栏，不要解释文字。字段必须完整。" },
+          { role: "user", content: text },
+        ];
+        result = await runModel(retryMessages, false);
+        usageParts.push(result?.usage || result?.meta?.usage || {});
+        const rawPlan = result?.response || result?.choices?.[0]?.message?.content || "";
+        const validatedPlan = parsePlannerResponse(rawPlan, registry);
+        plannerAnswer = renderPlan(validatedPlan, { toolRegistry: registry });
+      } catch (retryError) {
+        console.warn("Jarvis planner JSON retry failed; using text-only fallback:", retryError?.message || "unknown");
+        // Last resort: a text-only proposal. It has no tool definitions and cannot execute actions.
+        const fallbackMessages = [
+          {
+            role: "system",
+            content: SYSTEM_PROMPT + "\n你现在只负责给用户提供纯文本执行计划预览。最多五步，每步写目标和完成标准。不要输出 JSON，不要调用工具，不要声称已经执行。明确说明计划尚未执行，任何写入或外部操作都必须另行获得用户批准。",
+          },
+          { role: "user", content: text },
+        ];
+        result = await runModel(fallbackMessages, false);
+        usageParts.push(result?.usage || result?.meta?.usage || {});
+        const fallbackText = result?.response || result?.choices?.[0]?.message?.content || "";
+        if (typeof fallbackText !== "string" || !fallbackText.trim()) {
+          throw new Error("planner structured and text-only fallback responses were empty");
+        }
+        plannerAnswer = "执行计划预览（文本备用模式，尚未执行）\n\n" + fallbackText.trim() +
+          "\n\n注意：此计划未调用工具、未修改数据；执行任何写入或外部操作前仍需你的明确批准。";
+      }
     }
   } else {
     result = await runModel(messages, true);

@@ -11,9 +11,6 @@ migrations_dir = "migrations"
 [ai]
 binding = "AI"
 
-[vars]
-JARVIS_ENVIRONMENT = "preview"
-JARVIS_PLANNER_ENABLED = "true"
 
 [previews.ai]
 binding = "AI"

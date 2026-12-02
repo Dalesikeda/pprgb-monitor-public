@@ -37,6 +37,12 @@ function fakeDb() {
                   }
                   return { meta: { changes: 0 } };
                 }
+                if (sql.includes("result_json") && sql.includes("status = 'executing'")) {
+                  const [status, result, updated, id, owner] = values;
+                  const row = rows.get(id);
+                  if (row?.telegram_user_id === owner && row.status === "executing") { row.status = status; row.result_json = result; row.updated_at = updated; return { meta: { changes: 1 } }; }
+                  return { meta: { changes: 0 } };
+                }
                 if (sql.includes("status = ?")) {
                   const [status, updated, decided, id, owner, now] = values;
                   const row = rows.get(id);
@@ -46,15 +52,9 @@ function fakeDb() {
                   return { meta: { changes: 0 } };
                 }
                 if (sql.includes("status = 'executing'")) {
-                  if (sql.includes("result_json")) {
-                    const [status, result, updated, id, owner] = values;
-                    const row = rows.get(id);
-                    if (row?.telegram_user_id === owner && row.status === "executing") { row.status = status; row.result_json = result; row.updated_at = updated; return { meta: { changes: 1 } }; }
-                  } else {
-                    const [updated, id, owner, now] = values;
-                    const row = rows.get(id);
-                    if (row?.telegram_user_id === owner && row.status === "approved" && row.expires_at > now) { row.status = "executing"; row.updated_at = updated; return { meta: { changes: 1 } }; }
-                  }
+                  const [updated, id, owner, now] = values;
+                  const row = rows.get(id);
+                  if (row?.telegram_user_id === owner && row.status === "approved" && row.expires_at > now) { row.status = "executing"; row.updated_at = updated; return { meta: { changes: 1 } }; }
                 }
                 return { meta: { changes: 0 } };
               }

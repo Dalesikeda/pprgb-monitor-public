@@ -539,7 +539,8 @@ async function handleMessage(env, message, ctx) {
     const u = await getUsageToday(env, userId);
     await sendText(env, chatId, "📊 今日贾维斯用量（北京时间）\n请求次数："+u.requests+"\n输入 Token："+u.input_tokens+"\n输出 Token："+u.output_tokens+"\n累计估算："+u.estimated_neurons+" Neurons\n免费额度参考：10,000 Neurons/天\n贾维斯估算剩余："+Math.max(0,10000-u.estimated_neurons)+" Neurons\n注意：不是 Cloudflare 账户实时余额。"); return;
   }
-  if (await handleApprovalCommand(env, chatId, userId, text)) return;\n  if (await handleTaskCommand(env, chatId, userId, text)) return;
+  if (await handleApprovalCommand(env, chatId, userId, text)) return;
+  if (await handleTaskCommand(env, chatId, userId, text)) return;
 
   if (text.startsWith("/status")) {
     await sendText(env, chatId, "Telegram 接收服务：在线\nAI 模型： " + (env.AI ? "Cloudflare Workers AI 已连接（Qwen 3.8 27B）" : "待配置") + "\nOpenAI 备用配置：已保留，不会自动调用付费 API\nPPRGB / 商业 / 邮件日历工具：尚未接入到 AI 总管。");

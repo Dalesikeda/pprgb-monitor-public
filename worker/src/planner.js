@@ -145,3 +145,19 @@ export function renderPlan(plan, options = {}) {
 }
 
 export const PLANNER_LIMITS = Object.freeze({ maxSteps: MAX_STEPS, maxDependenciesPerStep: MAX_DEPENDENCIES });
+
+
+export function shouldUsePlannerRequest(text) {
+  if (typeof text !== "string" || text.length > 3000) return false;
+  return /(?:帮我规划|规划一下|制定计划|执行计划|拆解目标|分解任务|拆分步骤|制定路线图|制定执行方案|安排实施步骤)/.test(text);
+}
+
+export function parsePlannerResponse(raw, toolRegistry) {
+  if (typeof raw !== "string" || !raw.trim()) throw new Error("planner response is empty");
+  const unfenced = raw.trim().replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\s*\`\`\`$/, "");
+  const start = unfenced.indexOf("{");
+  const end = unfenced.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("planner response did not contain a JSON object");
+  const parsed = JSON.parse(unfenced.slice(start, end + 1));
+  return validatePlan(parsed, { toolRegistry });
+}

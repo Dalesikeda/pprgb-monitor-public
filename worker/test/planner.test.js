@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validatePlan, renderPlan } from "../src/planner.js";
+import { validatePlan, renderPlan, shouldUsePlannerRequest, parsePlannerResponse } from "../src/planner.js";
 
 function sample(overrides = {}) {
   return {
@@ -100,4 +100,32 @@ test("rejects a model permission that conflicts with the registered tool", () =>
     ["task_create", { permission: "internal_write" }],
   ]);
   assert.throws(() => validatePlan(input, { toolRegistry: registry }), /permission does not match/);
+});
+
+test("planner mode only activates for explicit planning requests", () => {
+  assert.equal(shouldUsePlannerRequest("帮我制定计划：完成市场调研"), true);
+  assert.equal(shouldUsePlannerRequest("你好，介绍一下自己"), false);
+  assert.equal(shouldUsePlannerRequest("帮我规划一下这个项目".repeat(500)), false);
+});
+
+test("parses fenced planner JSON and validates tool names against registry", () => {
+  const registry = new Map([
+    ["task_list", { permission: "read" }],
+  ]);
+  const payload = {
+    goal: "查看任务",
+    assumptions: [],
+    completion_criteria: ["返回任务列表"],
+    steps: [{
+      id: "list_tasks", title: "读取任务", description: "只读取当前用户任务",
+      depends_on: [], required_capabilities: ["task_read"], tool_name: "task_list",
+      permission: "read", approval_required: false, risk: "low",
+      completion_criteria: "任务列表已读取",
+    }],
+  };
+  const plan = parsePlannerResponse("```json\\n" + JSON.stringify(payload) + "\\n```", registry);
+  assert.equal(plan.plan_only, true);
+  assert.equal(plan.execution_authorized, false);
+  assert.throws(() => parsePlannerResponse(JSON.stringify(payload), new Map()), /unknown tool/);
+  assert.throws(() => parsePlannerResponse("not json", registry));
 });

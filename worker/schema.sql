@@ -61,3 +61,19 @@ CREATE TABLE IF NOT EXISTS ai_usage_daily (
   requests INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (usage_date, telegram_user_id)
 );
+
+CREATE TABLE IF NOT EXISTS tool_approvals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  telegram_user_id TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  args_json TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'expired', 'executing', 'executed', 'failed')),
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  result_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tool_approvals_owner_status
+  ON tool_approvals(telegram_user_id, status, created_at DESC);

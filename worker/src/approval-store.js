@@ -68,7 +68,7 @@ export async function listPendingApprovals(DB, telegramUserId, limit = 10, now =
   await ensureApprovalTable(DB);
   const userId = ownerId(telegramUserId);
   await DB.prepare(
-    "UPDATE tool_approvals SET status = 'expired', updated_at = ? WHERE telegram_user_id = ? AND status = 'pending' AND expires_at <= ?"
+    "UPDATE tool_approvals SET status = 'expired', updated_at = ? WHERE telegram_user_id = ? AND status IN ('pending','approved') AND expires_at <= ?"
   ).bind(now, userId, now).run();
   const boundedLimit = Math.max(1, Math.min(Number.isSafeInteger(limit) ? limit : 10, 20));
   // An execution that has not changed for two minutes is surfaced for manual
@@ -76,7 +76,7 @@ export async function listPendingApprovals(DB, telegramUserId, limit = 10, now =
   // original worker may have completed the write before crashing.
   const staleCutoff = now - 2 * 60 * 1000;
   const rows = await DB.prepare(
-    "SELECT id, tool_name, args_json, summary, status, expires_at, created_at, updated_at FROM tool_approvals WHERE telegram_user_id = ? AND (status = 'pending' OR (status = 'executing' AND updated_at <= ?)) ORDER BY created_at DESC LIMIT ?"
+    "SELECT id, tool_name, args_json, summary, status, expires_at, created_at, updated_at FROM tool_approvals WHERE telegram_user_id = ? AND (status IN ('pending','approved') OR (status = 'executing' AND updated_at <= ?)) ORDER BY created_at DESC LIMIT ?"
   ).bind(userId, staleCutoff, boundedLimit).all();
   return (rows.results || []).map((row) => ({
     ...row,

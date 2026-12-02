@@ -24,7 +24,7 @@ function fakeDb() {
               if (sql.startsWith("UPDATE tool_approvals")) {
                 const [statusOrNow, ...rest] = values;
                 if (sql.includes("status = 'expired'")) {
-                  if (sql.includes("id = ?")) {
+                  if (sql.includes("WHERE id = ?")) {
                     const [updated, id, owner, now] = values;
                     const row = rows.get(id);
                     if (row?.telegram_user_id === owner && ["pending", "approved"].includes(row.status) && row.expires_at <= now) {
@@ -33,7 +33,7 @@ function fakeDb() {
                   } else {
                     const [updated, owner, now] = values;
                     let changes = 0;
-                    for (const row of rows.values()) if (row.telegram_user_id === owner && row.status === "pending" && row.expires_at <= now) { row.status = "expired"; row.updated_at = updated; changes++; }
+                    for (const row of rows.values()) if (row.telegram_user_id === owner && ["pending", "approved"].includes(row.status) && row.expires_at <= now) { row.status = "expired"; row.updated_at = updated; changes++; }
                     return { meta: { changes } };
                   }
                   return { meta: { changes: 0 } };
@@ -73,7 +73,7 @@ function fakeDb() {
               const [owner, staleCutoff] = values;
               return { results: [...rows.values()].filter(row =>
                 row.telegram_user_id === owner &&
-                (row.status === "pending" || (row.status === "executing" && row.updated_at <= staleCutoff))
+                (["pending", "approved"].includes(row.status) || (row.status === "executing" && row.updated_at <= staleCutoff))
               ) };
             },
           };
@@ -134,6 +134,32 @@ test("pending list is scoped to owner and capped", async () => {
   assert.deepEqual(rows[0].args, {});
 });
 
+
+
+test("approved but unclaimed requests remain visible and can be safely claimed", async () => {
+  const DB = fakeDb();
+  const created = await createApproval(DB, { telegramUserId: 11, toolName: "task_create", args: { title: "recover approved request" }, summary: "Create task" }, 1000);
+  await decideApproval(DB, { telegramUserId: 11, approvalId: created.id, decision: "approved" }, 1001);
+
+  const visible = await listPendingApprovals(DB, 11, 10, 1002);
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0].status, "approved");
+  assert.deepEqual(visible[0].args, { title: "recover approved request" });
+
+  const claimed = await claimApprovedApproval(DB, 11, created.id, 1003);
+  assert.equal(claimed.claimed, true);
+  assert.equal((await claimApprovedApproval(DB, 11, created.id, 1004)).claimed, false);
+});
+
+test("approved but unclaimed requests expire and disappear from the review list", async () => {
+  const DB = fakeDb();
+  const created = await createApproval(DB, { telegramUserId: 11, toolName: "task_create", args: { title: "expired approval" }, summary: "Create task" }, 1000);
+  await decideApproval(DB, { telegramUserId: 11, approvalId: created.id, decision: "approved" }, 1001);
+
+  const rows = await listPendingApprovals(DB, 11, 10, created.expiresAt);
+  assert.equal(rows.length, 0);
+  assert.equal(DB.rows.get(created.id).status, "expired");
+});
 
 test("stale executing approvals are surfaced for review but never auto-reclaimed", async () => {
   const DB = fakeDb();

@@ -945,7 +945,7 @@ jobs:
 
             for (let index = 0; index < messages.length; index++) {
               const continuation = messages.length > 1 && index > 0
-                ? "PPRGB 每日监控日报（续 " + (index + 1) + "/" + messages.length + "）\\n"
+                ? "PPRGB 每日监控日报（续 " + (index + 1) + "/" + messages.length + "）\n"
                 : "";
               await telegram("sendMessage", {
                 chat_id: chatId,

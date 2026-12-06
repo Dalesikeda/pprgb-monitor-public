@@ -3,7 +3,7 @@ name: Lnfi PPRGB daily monitor (read-only)
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 2 * * *"
+    - cron: "0 23 * * *"
 
 permissions:
   contents: write
@@ -28,8 +28,8 @@ jobs:
 
           const base = process.env.API_BASE;
           const HOLDINGS = 775;
-          const COST_PER_TOKEN = 648.99;
-          const TOTAL_COST = 502969.27;
+          const COST_PER_TOKEN = 630;
+          const TOTAL_COST = 488250;
           const PAGE_SIZE = 50;
           const MAX_PAGES = 20;
           const EXPECTED_TOKEN_ID = "rgb:vV9WSkxd-T6AaiFh-BmsNZ_L-0w0GFG3-PAkPCxa-XcwJcPU";
@@ -673,6 +673,7 @@ jobs:
         shell: bash
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
@@ -681,10 +682,15 @@ jobs:
             echo "::error::Missing TELEGRAM_BOT_TOKEN repository secret."
             exit 1
           fi
+          if [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+            echo "::error::Missing TELEGRAM_CHAT_ID repository secret. Add your private Telegram chat ID in GitHub Actions secrets."
+            exit 1
+          fi
           node <<'NODE'
           const fs = require("node:fs");
           const snapshot = JSON.parse(fs.readFileSync("pprgb-snapshot.json", "utf8"));
           const token = process.env.TELEGRAM_BOT_TOKEN;
+          const configuredChatId = process.env.TELEGRAM_CHAT_ID;
 
           const fmt = (v, digits = 2) =>
             v === null || v === undefined || !Number.isFinite(Number(v))
@@ -918,13 +924,10 @@ jobs:
           }
 
           async function main() {
-            const updates = await telegram("getUpdates", { limit: 100 });
-            const incoming = (updates || [])
-              .filter((u) => u.message?.chat?.id !== undefined)
-              .sort((a, b) => a.update_id - b.update_id);
             const saved = await readPinState();
-            const chatId = saved.state.chatId || (incoming.length ? incoming[incoming.length - 1].message.chat.id : null);
-            if (!chatId) throw new Error("No Telegram chat found. Send a message to the bot first.");
+            const chatId = configuredChatId;
+            if (!chatId) throw new Error("TELEGRAM_CHAT_ID is not configured.");
+            const { chatId: _legacyChatId, pinnedChatId: _legacyPinnedChatId, ...cleanState } = saved.state;
 
             await telegram("sendMessage", {
               chat_id: chatId,
@@ -942,12 +945,12 @@ jobs:
                 /^https?:\/\//i.test(String(x.url || "")))
               .sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0));
             const major = candidates[0];
-            let nextState = { ...saved.state, chatId, checkedAt: new Date().toISOString() };
+            let nextState = { ...cleanState, checkedAt: new Date().toISOString() };
             // Remove the known false-positive Hive theme issue pinned by the previous broad matcher.
             if (saved.state.pinnedUrl === "https://github.com/ausbitbank/banksia.io/issues/91" && saved.state.pinnedMessageId) {
               try {
                 await telegram("unpinChatMessage", {
-                  chat_id: saved.state.pinnedChatId || chatId,
+                  chat_id: chatId,
                   message_id: saved.state.pinnedMessageId
                 });
                 console.log("Cleared previously pinned unrelated Hive issue.");
@@ -984,7 +987,7 @@ jobs:
                 if (saved.state.pinnedMessageId) {
                   try {
                     await telegram("unpinChatMessage", {
-                      chat_id: saved.state.chatId || chatId,
+                      chat_id: chatId,
                       message_id: saved.state.pinnedMessageId
                     });
                   } catch (e) {
@@ -993,7 +996,6 @@ jobs:
                 }
                 nextState = {
                   chatId,
-                  pinnedChatId: chatId,
                   pinnedMessageId: sent.message_id,
                   pinnedFingerprint: fingerprint,
                   pinnedUrl: major.url,

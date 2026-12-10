@@ -10,7 +10,7 @@ jobs:
   test-telegram:
     runs-on: ubuntu-latest
     steps:
-      - name: Check required secret
+      - name: Check required secrets
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -19,10 +19,15 @@ jobs:
             echo "::error::Missing TELEGRAM_BOT_TOKEN repository secret."
             exit 1
           fi
+          if [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "::error::Missing TELEGRAM_CHAT_ID repository secret."
+            exit 1
+          fi
 
-      - name: Send test message to the latest chat that contacted the bot
+      - name: Send test message to configured Telegram chat
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           set -euo pipefail
           if [ -z "${TELEGRAM_CHAT_ID:-}" ]; then

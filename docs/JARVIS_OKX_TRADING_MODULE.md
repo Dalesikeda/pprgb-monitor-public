@@ -6,13 +6,21 @@
 - User workflow: AI analyzes and drafts; user confirms the exact order; only then may the system submit it.
 - Capital plan: small live allocation eventually, with demo-first validation.
 
+## Regional and account eligibility gate
+- User reports that the OKX account registration/KYC region and current long-term residence are mainland China.
+- User reports that the OKX app displays both Spot and Derivatives entry points. This is a useful UI observation only; it does not establish API access, product eligibility, or permission to place orders.
+- Before any live integration, verify the account's actual contracting/service entity, product eligibility, API availability, and applicable regional terms directly in the authenticated OKX account and with OKX official support where needed.
+- Never infer eligibility from app navigation visibility, nationality, IP address, or a generic API document. Never advise misrepresenting residence or bypassing geographic restrictions.
+- Until eligibility is positively verified, disable live account trading and live order submission. Continue with public market data, offline order previews, mock adapters, and demo-mode tests only where OKX explicitly makes demo access available to this account.
+- Do not select an API base domain until the account's service entity and official regional API instructions have been confirmed.
+
 ## User journey
 1. User asks Jarvis to analyze an instrument.
 2. Jarvis fetches current market data and, if locally connected with Read permission, account context.
 3. Jarvis presents a timestamped analysis with assumptions and uncertainty.
 4. Jarvis prepares an order preview: product, instrument, side, order type, price, size, notional, fees/slippage estimate, margin mode, leverage, reduce-only flag, and risk limits.
 5. User confirms that exact preview in Telegram or the local desktop UI.
-6. The local agent verifies the approval is fresh, one-use, and still matches the unchanged order payload, then signs and submits to OKX.
+6. The local agent verifies the approval is fresh, one-use, and still matches the unchanged order payload, then signs and submits to OKX only when the regional/account eligibility gate and all live safety gates have passed.
 7. Agent queries order status/fills and reports the exchange order ID, average fill price, fees, and any partial/rejected status.
 
 ## Required service boundaries

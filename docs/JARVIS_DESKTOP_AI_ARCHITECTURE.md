@@ -126,3 +126,18 @@ Add a Windows 10 desktop agent to the existing Jarvis AI Chief. The existing Clo
 - OKX demo spot and derivatives workflows pass test cases before any live-trading capability is enabled.
 - Live trading remains disabled unless secrets are locally protected, all risk limits are set, and exact-order confirmation is tested.
 - Every task returns a truthful completion/failure report.
+
+## OKX Trading AI — approved scope
+- Exchange: OKX (欧易); spot and derivatives/perpetuals, subject to account and regional eligibility.
+- Workflow: AI analyzes and prepares a complete order preview; the user confirms the exact order before any live submission.
+- Rollout: public market data -> account read-only -> OKX demo spot and derivatives -> live read-only -> small live trading only after explicit enablement and successful demo acceptance.
+- API credentials and request signing remain on Windows, protected by Windows Credential Manager/DPAPI. Never send secrets to Telegram, model context, Cloudflare Worker, logs, GitHub, or this repository.
+- Live API key: Read + Trade only, never Withdraw; prefer a dedicated sub-account and IP allowlisting where practical.
+- Each live order needs fresh, one-use, short-lived confirmation bound to environment, account, instrument, side, type, price, size, margin mode, leverage, reduce-only/TP/SL, slippage, notional, and expiry. Any edit or stale quote invalidates approval.
+- Live trading remains disabled until user-configured order notional, daily loss, open position/order, allowed instrument, leverage, margin, quote-age, and slippage limits exist. No silent defaults.
+- Derivatives default to isolated margin where supported; no automatic leverage increase or margin-mode change. Withdrawals, funding transfers, and API/security settings are outside Jarvis authority.
+- Visible kill switch disables new orders. Verify exchange status/fills and journal order IDs, fills, fees, and outcomes without secrets.
+- Resolve API hostname and product access from the OKX account's registration entity; verify EEA eligibility and fail closed if a product is unavailable.
+
+### OKX milestone
+Implement regional market/account-read adapters, order previews, demo spot/derivatives execution and reconciliation, local credential storage, risk limits, and Telegram/local exact-order confirmation. Live order submission stays disabled until demo tests pass and the user explicitly enables a dedicated limited-permission key.
